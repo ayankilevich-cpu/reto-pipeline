@@ -355,6 +355,27 @@ section[data-testid="stSidebar"] [data-testid="stRadio"] input[type="radio"] {
 .reto-strip-legend-item{display:flex;align-items:center;gap:6px;font-size:12px;color:#5B6675;}
 .reto-strip-legend-dot{width:10px;height:10px;border-radius:2px;display:inline-block;}
 
+.reto-diagnostico{
+    background:#F6F8FB;border-left:3px solid #1F4E79;border-radius:0 8px 8px 0;
+    padding:12px 16px;font-size:15px;color:#14202E;
+}
+.reto-comparacion{margin:12px 0;}
+.reto-comparacion:last-child{margin-bottom:0;}
+.reto-comparacion-cabecera{
+    display:flex;justify-content:space-between;align-items:baseline;gap:8px;
+    font-size:14px;color:#14202E;line-height:1.3;
+}
+.reto-comparacion-cambio{white-space:nowrap;font-size:12px;font-weight:600;}
+.reto-comparacion-cambio.sube{color:#A32D2D;}
+.reto-comparacion-cambio.baja{color:#2F855A;}
+.reto-comparacion-cambio.igual{color:#7A8699;}
+.reto-comparacion-barras{display:grid;gap:3px;margin:5px 0;}
+.reto-comparacion-barras>div{height:8px;border-radius:0 3px 3px 0;}
+.reto-barra-alerta{background:#1F4E79;}
+.reto-barra-habitual{background:#D5DEE8;}
+.reto-comparacion-pie{font-size:12px;color:#7A8699;}
+p.reto-desglose-nota{font-size:12.5px;color:#7A8699;margin:4px 0 0;}
+
 /* --- Panel general: tarjetas KPI visuales --- */
 .pg-kpi-card {
     background: linear-gradient(135deg, #1F4E79 0%, #2B6CB0 100%);
