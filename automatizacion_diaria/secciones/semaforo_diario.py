@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import List, Optional
 
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 
 _HERE = Path(__file__).resolve().parent.parent
@@ -15,13 +16,16 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from components.constants import CATEGORIAS_LABELS, PLATFORM_DISPLAY
-from components.chart_style import encabezado_grafico, fmt_int
+from components.chart_style import NAVY, encabezado_grafico, fmt_int, fmt_pct, nota_fuente
+from components.exports import render_descargas_menu
 from components.ui import _render_section_header
 from components.db_helpers import _pooled_conn
+from semaforo_diario import MULTIPLICADOR_UMBRAL
 
 VENTANA_DIAS_DASHBOARD = 60   # histórico que trae la query (más que los 30 que se muestran)
 DIAS_FRANJA = 30              # ventana de la franja de días
 _ORDEN_PLATAFORMAS = ("x", "youtube")
+_ROJO_ALERTA = "#A32D2D"
 _ESTADOS_DIA = {
     True: ("alert", "Alerta"),
     False: ("ok", "Normal"),
@@ -189,6 +193,108 @@ def _render_ultimo_mes(franjas: dict[str, pd.DataFrame]) -> None:
                 unsafe_allow_html=True,
             )
         st.markdown(_LEGEND_HTML, unsafe_allow_html=True)
+
+
+def _porcentaje(valor, dec: int = 1) -> str:
+    return fmt_pct(valor, dec=dec) if pd.notna(valor) else "—"
+
+
+def _figura_senal_x(dias: pd.DataFrame) -> go.Figure:
+    senal = dias["senal_suavizada_3d"]
+    referencia = dias["media_referencia_21d"]
+    umbral = MULTIPLICADOR_UMBRAL * referencia.where(referencia > 0)
+    alertas = dias["semaforo_rojo"].eq(True)
+    hover = [
+        f"Señal {_porcentaje(s)} · umbral {_porcentaje(u)} · {fmt_int(v)} mensajes"
+        + (" · En alerta" if alerta else "")
+        for s, u, v, alerta in zip(senal, umbral, dias["volumen_total"], alertas)
+    ]
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(
+        x=dias["fecha"], y=senal, name="Señal de 3 días", mode="lines",
+        line=dict(color=NAVY, width=2.2),
+        customdata=hover, hovertemplate="%{customdata}<extra></extra>",
+    ))
+    fig.add_trace(go.Scatter(
+        x=dias["fecha"], y=umbral, name="Umbral de alerta", mode="lines",
+        line=dict(color=_ROJO_ALERTA, width=1.5, dash="dot"), hoverinfo="skip",
+    ))
+    fig.add_trace(go.Scatter(
+        x=dias.loc[alertas, "fecha"], y=senal[alertas], mode="markers", showlegend=False,
+        marker=dict(size=9, color=_ROJO_ALERTA, line=dict(color="#FFFFFF", width=1)),
+        hoverinfo="skip",
+    ))
+    medio_dia = pd.Timedelta(hours=12)
+    for fecha in dias.loc[alertas, "fecha"]:
+        fig.add_shape(
+            type="rect", xref="x", x0=fecha - medio_dia, x1=fecha + medio_dia,
+            yref="paper", y0=0, y1=1, fillcolor=_ROJO_ALERTA, opacity=0.07,
+            line_width=0, layer="below",
+        )
+    fig.update_layout(
+        height=300, margin=dict(l=8, r=8, t=36, b=8), separators=",.",
+        hovermode="x unified",
+        legend=dict(orientation="h", y=1.02, yanchor="bottom"),
+        xaxis=dict(type="date", tickformat="%d/%m", hoverformat="%d/%m/%Y", automargin=True),
+        yaxis=dict(ticksuffix=" %", rangemode="tozero", automargin=True),
+    )
+    return fig
+
+
+def _titulo_senal_x(dias: pd.DataFrame) -> str:
+    ultima = dias.iloc[-1]
+    fecha = _fecha_corta(ultima["fecha"])
+    senal, ref = ultima["senal_suavizada_3d"], ultima["media_referencia_21d"]
+    roja = _norm_semaforo(ultima["semaforo_rojo"])
+    if roja is None or pd.isna(senal) or pd.isna(ref) or ref <= 0:
+        return f"El {fecha} no hubo datos suficientes para evaluar la señal de X"
+    comparacion = "por encima" if roja else "por debajo"
+    titulo = (
+        f"El {fecha} la señal de X fue {_porcentaje(senal)}, {comparacion} de su umbral "
+        f"({_porcentaje(MULTIPLICADOR_UMBRAL * ref)})"
+    )
+    if roja:
+        return titulo
+    ultima_alerta = dias.loc[dias["semaforo_rojo"].eq(True), "fecha"].max()
+    if pd.notna(ultima_alerta):
+        return f"{titulo}; la última alerta fue el {_fecha_corta(ultima_alerta)}"
+    return f"{titulo}; sin alertas en el último mes"
+
+
+def _render_senal_x(dias: pd.DataFrame, fig: go.Figure) -> None:
+    with st.container(border=True):
+        encabezado_grafico(
+            _titulo_senal_x(dias),
+            "% de mensajes con señal de odio (media de 3 días) frente al umbral de alerta "
+            "(1,5 × la media de las 3 semanas anteriores).",
+        )
+        st.plotly_chart(fig, theme=None, use_container_width=True, key="semaforo_senal_x")
+        nota_fuente()
+
+
+def _tabla_tecnica(df: pd.DataFrame) -> pd.DataFrame:
+    def formatear_senal(valor, plat: str) -> str:
+        if pd.isna(valor):
+            return "—"
+        if plat == "x":
+            return fmt_pct(valor, dec=2)
+        volumen = f"{valor:,.2f}".translate(str.maketrans(",.", ".,"))
+        return f"{volumen} mensajes"
+
+    filas = []
+    for fila in df.sort_values(["platform", "fecha"], ascending=[True, False]).itertuples(index=False):
+        ref = fila.media_referencia_21d
+        umbral = MULTIPLICADOR_UMBRAL * ref if pd.notna(ref) and ref > 0 else None
+        filas.append({
+            "Plataforma": PLATFORM_DISPLAY[fila.platform],
+            "Fecha": fila.fecha.strftime("%d/%m/%Y"),
+            "Estado": _ESTADOS_DIA[_norm_semaforo(fila.semaforo_rojo)][1],
+            "Mensajes": fmt_int(fila.volumen_total),
+            "Señal 3 días": formatear_senal(fila.senal_suavizada_3d, fila.platform),
+            "Referencia 21 días": formatear_senal(ref, fila.platform),
+            "Umbral": formatear_senal(umbral, fila.platform),
+        })
+    return pd.DataFrame(filas)
 
 
 # ------------------------------------------------------------------ #
@@ -513,7 +619,7 @@ def _render_desglose_alerta_x(df_x: pd.DataFrame) -> None:
 # ------------------------------------------------------------------ #
 
 def render_semaforo() -> None:
-    col_titulo, _ = st.columns([6, 1])
+    col_titulo, col_descargas = st.columns([6, 1])
     with col_titulo:
         _render_section_header(
             "Semáforo diario",
@@ -529,6 +635,14 @@ def render_semaforo() -> None:
 
     series = {plat: df[df["platform"] == plat].sort_values("fecha") for plat in plataformas}
     franjas = {plat: _ultimos_dias(serie) for plat, serie in series.items()}
+    fig = _figura_senal_x(franjas["x"]) if "x" in franjas else None
+    tabla = _tabla_tecnica(df[df["platform"].isin(plataformas)])
+    with col_descargas:
+        render_descargas_menu(
+            "semaforo_diario", "Semáforo diario",
+            csv_items=[("serie_diaria", tabla)],
+            fig_items=[{"title": "Señal de X frente a su umbral", "fig": fig, "kind": "plotly"}],
+        )
 
     for col, plat in zip(st.columns(2), _ORDEN_PLATAFORMAS):
         with col:
@@ -541,39 +655,20 @@ def render_semaforo() -> None:
 
     _render_ultimo_mes(franjas)
 
-    # --- ¿Qué disparó la alerta? (solo X) ---
-    if "x" in series:
+    if fig is not None:
+        _render_senal_x(franjas["x"], fig)
         _render_desglose_alerta_x(series["x"])
 
-    # --- Detalle técnico, aparte ---
     with st.expander("Ver el detalle técnico"):
         st.markdown(
             "El semáforo se enciende en rojo cuando la actividad de los últimos "
-            "3 días supera en un 50% o más el promedio habitual de las tres "
+            "3 días supera en un 50 % o más la media habitual de las tres "
             "semanas anteriores. Es el mismo criterio que usamos para detectar "
             "picos semanales, pero calculado día a día en vez de esperar al "
             "cierre de la semana.\n\n"
             "En X, la alerta se basa en qué proporción de los mensajes el "
-            "sistema marca como prioridad alta — un método ya probado contra "
-            "datos reales. En YouTube, por ahora, se basa en el volumen total "
-            "de mensajes sin ese filtro de prioridad, así que sus alertas son "
-            "más preliminares y conviene tomarlas con más cautela."
+            "sistema marca como prioridad alta. En YouTube, la alerta es preliminar "
+            "y se basa en el volumen total de mensajes. La tabla muestra porcentajes "
+            "para X y medias de mensajes para YouTube."
         )
-        _tbl = df.sort_values(["platform", "fecha"], ascending=[True, False]).copy()
-        _tbl["Plataforma"] = _tbl["platform"].map(lambda p: PLATFORM_DISPLAY.get(p, p))
-        _tbl["Fecha"] = _tbl["fecha"].dt.strftime("%d/%m/%Y")
-        _tbl["Estado"] = _tbl["semaforo_rojo"].map(
-            lambda v: {True: "Alerta", False: "Normal"}.get(_norm_semaforo(v), "Sin datos")
-        )
-        st.dataframe(
-            _tbl[[
-                "Plataforma", "Fecha", "Estado", "volumen_total",
-                "senal_suavizada_3d", "media_referencia_21d",
-            ]].rename(columns={
-                "volumen_total": "Volumen",
-                "senal_suavizada_3d": "Señal 3d",
-                "media_referencia_21d": "Referencia 21d",
-            }),
-            use_container_width=True,
-            hide_index=True,
-        )
+        st.dataframe(tabla, use_container_width=True, hide_index=True)
