@@ -309,54 +309,51 @@ section[data-testid="stSidebar"] [data-testid="stRadio"] input[type="radio"] {
 .reto-chip.warning { background: #FFFBEA; color: #975A16; border-color: #FAF089; }
 .reto-chip.danger  { background: #FFF5F5; color: #9B2C2C; border-color: #FEB2B2; }
 
-/* --- Semáforo diario: rediseño (2026-09) --- */
+/* --- Semáforo diario --- */
 .reto-plat-card{
-    display:flex;gap:1.1rem;align-items:center;
-    background:#FFFFFF;border:1px solid #E2E8F0;border-radius:14px;
-    padding:1.1rem 1.2rem 1.3rem;
-    box-shadow:0 1px 2px rgba(16,24,40,.04);
+    display:flex;gap:16px;align-items:center;
+    background:#FFFFFF;border:1px solid #E3E8EF;border-radius:12px;
+    padding:18px 20px;
 }
 .reto-semaphore{
-    flex:0 0 auto;width:48px;background:#1C2733;border-radius:13px;
-    padding:7px;display:flex;flex-direction:column;gap:6px;
-    box-shadow:inset 0 2px 5px rgba(0,0,0,.5);
+    flex:0 0 auto;background:#1E2A38;border-radius:14px;
+    padding:8px;display:flex;flex-direction:column;gap:6px;
 }
-.reto-light{width:34px;height:34px;border-radius:50%;}
-.reto-light.red{background:#3A2622;}
-.reto-light.amber{background:#3A2E14;}
-.reto-light.green{background:#173321;}
-.reto-light.lit.red{background:#C0392B;box-shadow:0 0 14px 3px rgba(192,57,43,.65);}
-.reto-light.lit.amber{background:#F39C12;box-shadow:0 0 14px 3px rgba(243,156,18,.6);}
-.reto-light.lit.green{background:#27AE60;box-shadow:0 0 14px 3px rgba(39,174,96,.6);}
-.reto-plat-name{font-weight:700;font-size:.92rem;margin:0 0 .15rem;color:#1A202C;}
-.reto-plat-status{font-weight:700;font-size:1.02rem;margin:0 0 .3rem;}
-.reto-plat-status.ok{color:#27AE60;}
-.reto-plat-status.alert{color:#C0392B;}
-.reto-plat-status.unknown{color:#B7791F;}
-.reto-plat-caption{font-size:.78rem;color:#8592A3;line-height:1.4;margin:0;}
+.reto-light{width:18px;height:18px;border-radius:50%;background:#3A4756;}
+.reto-light.lit.red{background:#E04B3F;box-shadow:0 0 8px rgba(224,75,63,.5);}
+.reto-light.lit.amber{background:#E8A33A;box-shadow:0 0 8px rgba(232,163,58,.5);}
+.reto-light.lit.green{background:#38A169;box-shadow:0 0 8px rgba(56,161,105,.5);}
+.reto-plat-card .reto-plat-name{font-size:13px;margin:0 0 4px;color:#5B6675;}
+.reto-preliminar{
+    display:inline-block;margin-left:4px;padding:2px 8px;border-radius:20px;
+    color:#8A5A00;background:#FDF3E1;font-size:12px;font-weight:600;
+}
+.reto-plat-card .reto-plat-status{font-size:24px;font-weight:700;line-height:1.2;margin:0 0 6px;}
+.reto-plat-status.ok{color:#2F855A;}
+.reto-plat-status.alert{color:#A32D2D;}
+.reto-plat-status.unknown{color:#5B6675;}
+.reto-plat-card .reto-plat-caption{font-size:13.5px;color:#5B6675;margin:0;}
 
-.reto-strip-label{font-size:.82rem;font-weight:600;color:#4A5568;margin:1rem 0 .35rem;}
-.reto-strip-label-n{font-weight:400;color:#8592A3;}
-.reto-day-strip{display:flex;gap:4px;margin:0 0 .5rem;}
-.reto-day-col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;}
-.reto-day{width:100%;height:20px;border-radius:5px;}
-.reto-day-num{font-size:.68rem;line-height:1.1;color:#4A5568;margin-top:3px;font-variant-numeric:tabular-nums;}
-.reto-day-num.today{font-weight:700;color:#1F4E79;}
-.reto-day-mes{font-size:.6rem;line-height:1;color:#8592A3;min-height:.6rem;}
-@media (max-width:640px){
-  .reto-day-col.lbl-skip .reto-day-num,
-  .reto-day-col.lbl-skip .reto-day-mes{visibility:hidden;}
+.reto-strip-label{
+    display:flex;justify-content:space-between;align-items:center;gap:8px;
+    font-size:13px;font-weight:600;color:#14202E;margin:8px 0;
 }
-.reto-day.ok{background:#8FD6AC;}
-.reto-day.alert{background:#C0392B;}
-.reto-day.unknown{background:#E2E8F0;}
-.reto-day.today{outline:2px solid #1F4E79;outline-offset:1px;}
-.reto-strip-legend{display:flex;gap:1.2rem;margin-top:.5rem;flex-wrap:wrap;}
-.reto-strip-legend-item{display:flex;align-items:center;gap:.4rem;font-size:.76rem;color:#4A5568;}
-.reto-strip-legend-dot{width:10px;height:10px;border-radius:3px;display:inline-block;}
-.reto-strip-legend-dot.ok{background:#8FD6AC;}
-.reto-strip-legend-dot.alert{background:#C0392B;}
-.reto-strip-legend-dot.unknown{background:#E2E8F0;}
+.reto-strip-label-n{font-weight:400;color:#5B6675;}
+.reto-day-strip{display:grid;grid-template-columns:repeat(30,minmax(0,1fr));gap:3px;margin:0 2px 4px;}
+.reto-day-col{min-width:0;display:flex;flex-direction:column;align-items:center;}
+.reto-day{width:100%;height:30px;border-radius:4px;}
+.reto-day-date{margin-top:5px;line-height:1.1;font-size:11px;color:#7A8699;white-space:nowrap;}
+.reto-day-col:first-child .reto-day-date{align-self:flex-start;}
+.reto-day-col:last-child .reto-day-date{align-self:flex-end;}
+.reto-day.ok,.reto-strip-legend-dot.ok{background:#A8D5B8;}
+.reto-day.alert,.reto-strip-legend-dot.alert{background:#E04B3F;}
+.reto-day.unknown,.reto-strip-legend-dot.unknown{
+    background:repeating-linear-gradient(45deg,#EEF1F5 0 4px,#fff 4px 8px);
+}
+.reto-day.latest,.reto-strip-legend-dot.latest{outline:2px solid #14202E;outline-offset:1px;}
+.reto-strip-legend{display:flex;gap:8px 20px;margin-top:6px;flex-wrap:wrap;}
+.reto-strip-legend-item{display:flex;align-items:center;gap:6px;font-size:12px;color:#5B6675;}
+.reto-strip-legend-dot{width:10px;height:10px;border-radius:2px;display:inline-block;}
 
 /* --- Panel general: tarjetas KPI visuales --- */
 .pg-kpi-card {

@@ -1,14 +1,4 @@
-"""Sección «Semáforo diario» del dashboard RETO — alerta temprana (Fase 1).
-
-Rediseño (2026-09): chip de texto reemplazado por un semáforo real
-(3 luces) y el gráfico de línea por una franja de los últimos 30 días,
-en lenguaje llano. El detalle técnico (señal suavizada, referencia,
-AUC, etc.) queda en un expander aparte, no en la vista principal.
-
-Diseño validado por backtest v1→v2 + verificación manual de 9 eventos reales
-— ver analitica/plan-alerta-temprana-anticipacion.md en el proyecto de
-Cowork para el detalle completo.
-"""
+"""Semáforo diario del dashboard ReTo y desglose agregado de alertas en X."""
 from __future__ import annotations
 
 import html
@@ -25,14 +15,18 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from components.constants import CATEGORIAS_LABELS, PLATFORM_DISPLAY
+from components.chart_style import encabezado_grafico, fmt_int
 from components.ui import _render_section_header
 from components.db_helpers import _pooled_conn
 
 VENTANA_DIAS_DASHBOARD = 60   # histórico que trae la query (más que los 30 que se muestran)
 DIAS_FRANJA = 30              # ventana de la franja de días
 _ORDEN_PLATAFORMAS = ("x", "youtube")
-_MESES_CORTOS = ("ene", "feb", "mar", "abr", "may", "jun",
-                 "jul", "ago", "sep", "oct", "nov", "dic")
+_ESTADOS_DIA = {
+    True: ("alert", "Alerta"),
+    False: ("ok", "Normal"),
+    None: ("unknown", "Sin datos suficientes"),
+}
 
 
 @st.cache_data(ttl=86400, max_entries=64)
@@ -53,6 +47,8 @@ def load_semaforo_diario(dias: int = VENTANA_DIAS_DASHBOARD) -> pd.DataFrame:
 
 
 def _plataformas_presentes(df: pd.DataFrame) -> List[str]:
+    if df.empty:
+        return []
     presentes = set(df["platform"].unique())
     return [p for p in _ORDEN_PLATAFORMAS if p in presentes]
 
@@ -81,7 +77,7 @@ def _semaphore_html(rojo) -> str:
     else:
         cls = ("reto-light red", "reto-light amber lit", "reto-light green")
     lights = "".join(f'<div class="{c}"></div>' for c in cls)
-    return f'<div class="reto-semaphore">{lights}</div>'
+    return f'<div class="reto-semaphore" aria-hidden="true">{lights}</div>'
 
 
 def _status_text(rojo) -> tuple[str, str]:
@@ -93,18 +89,25 @@ def _status_text(rojo) -> tuple[str, str]:
     return "Todavía no hay datos suficientes", "unknown"
 
 
-def _plat_card_html(plat_label: str, rojo: Optional[bool], fecha, volumen) -> str:
+def _nombre_plataforma_html(plat: str) -> str:
+    nombre = html.escape(PLATFORM_DISPLAY[plat])
+    if plat == "youtube":
+        nombre += ' <span class="reto-preliminar">Preliminar</span>'
+    return nombre
+
+
+def _plat_card_html(plat: str, rojo: Optional[bool], fecha, volumen) -> str:
     status_text, status_cls = _status_text(rojo)
     semaphore = _semaphore_html(rojo)
     fecha_s = fecha.strftime("%d/%m/%Y") if pd.notna(fecha) else "—"
-    vol_s = f"{int(volumen)} mensajes ese día" if pd.notna(volumen) else "sin volumen registrado"
+    vol_s = f"{fmt_int(volumen)} mensajes" if pd.notna(volumen) else "sin volumen registrado"
     return (
         '<div class="reto-plat-card">'
         f"{semaphore}"
         "<div>"
-        f'<p class="reto-plat-name">{html.escape(plat_label)}</p>'
+        f'<p class="reto-plat-name">{_nombre_plataforma_html(plat)}</p>'
         f'<p class="reto-plat-status {status_cls}">{html.escape(status_text)}</p>'
-        f'<p class="reto-plat-caption">Última actualización: {fecha_s} · {vol_s}</p>'
+        f'<p class="reto-plat-caption">Último día con datos: {fecha_s} · {vol_s}</p>'
         "</div>"
         "</div>"
     )
@@ -114,46 +117,78 @@ def _plat_card_html(plat_label: str, rojo: Optional[bool], fecha, volumen) -> st
 # Franja de los últimos 30 días
 # ------------------------------------------------------------------ #
 
-def _day_strip_html(df_p: pd.DataFrame, dias: int = DIAS_FRANJA) -> str:
-    if df_p.empty:
-        return ""
-    fin = df_p["fecha"].max()
-    inicio = fin - pd.Timedelta(days=dias - 1)
-    idx = pd.date_range(inicio, fin, freq="D")
-    serie = df_p.set_index("fecha")["semaforo_rojo"].reindex(idx)
-    hoy = date.today()
+def _fecha_corta(d: date) -> str:
+    return f"{d.day:02d}/{d.month:02d}"
 
+
+def _ultimos_dias(df_p: pd.DataFrame) -> pd.DataFrame:
+    if df_p.empty:
+        return df_p
+    fechas = pd.date_range(end=df_p["fecha"].max(), periods=DIAS_FRANJA, freq="D", name="fecha")
+    return df_p.set_index("fecha").reindex(fechas).reset_index()
+
+
+def _day_strip_html(dias: pd.DataFrame) -> str:
     cells = []
-    n = len(serie)
-    for i, (d, rojo) in enumerate(serie.items()):
-        rojo = _norm_semaforo(rojo)
-        if rojo is True:
-            cls, label = "alert", "Alerta"
-        elif rojo is False:
-            cls, label = "ok", "Normal"
-        else:
-            cls, label = "unknown", "Sin datos suficientes"
-        today_cls = " today" if d.date() == hoy else ""
-        mes = _MESES_CORTOS[d.month - 1] if (i == 0 or d.day == 1) else "&nbsp;"
-        skip_cls = " lbl-skip" if (n - 1 - i) % 2 == 1 else ""
+    for i, (d, rojo) in enumerate(zip(dias["fecha"], dias["semaforo_rojo"])):
+        cls, label = _ESTADOS_DIA[_norm_semaforo(rojo)]
+        ultimo = i == len(dias) - 1
+        marcar = " latest" if ultimo else ""
+        fecha_eje = (
+            f'<span class="reto-day-date">{_fecha_corta(d)}</span>' if i % 5 == 0 or ultimo else ""
+        )
         cells.append(
-            f'<div class="reto-day-col{skip_cls}">'
-            f'<div class="reto-day {cls}{today_cls}" '
-            f'title="{d.strftime("%d/%m/%Y")} — {label}"></div>'
-            f'<span class="reto-day-num{today_cls}">{d.day}</span>'
-            f'<span class="reto-day-mes">{mes}</span>'
-            "</div>"
+            '<div class="reto-day-col">'
+            f'<div class="reto-day {cls}{marcar}" title="{d:%d/%m/%Y} · {label}"></div>'
+            f'{fecha_eje}</div>'
         )
     return '<div class="reto-day-strip">' + "".join(cells) + "</div>"
 
 
-_LEGEND_HTML = """
-<div class="reto-strip-legend">
-  <div class="reto-strip-legend-item"><span class="reto-strip-legend-dot ok"></span>Normal</div>
-  <div class="reto-strip-legend-item"><span class="reto-strip-legend-dot alert"></span>Alerta</div>
-  <div class="reto-strip-legend-item"><span class="reto-strip-legend-dot unknown"></span>Sin datos suficientes</div>
-</div>
-"""
+_LEGEND_HTML = (
+    '<div class="reto-strip-legend">'
+    '<span class="reto-strip-legend-item"><span class="reto-strip-legend-dot ok"></span>Normal</span>'
+    '<span class="reto-strip-legend-item"><span class="reto-strip-legend-dot alert"></span>Alerta</span>'
+    '<span class="reto-strip-legend-item"><span class="reto-strip-legend-dot unknown"></span>Sin datos suficientes</span>'
+    '<span class="reto-strip-legend-item"><span class="reto-strip-legend-dot latest"></span>Último día</span>'
+    '</div>'
+)
+
+
+def _n_dias(n: int) -> str:
+    return f"{n} día" if n == 1 else f"{n} días"
+
+
+def _titulo_mes(alertas: dict[str, int]) -> str:
+    if list(alertas) == ["x", "youtube"]:
+        n_x, n_yt = alertas["x"], alertas["youtube"]
+        if n_x and n_yt:
+            return f"En el último mes, X estuvo en alerta {_n_dias(n_x)} y YouTube {n_yt}"
+        if not (n_x or n_yt):
+            return "X y YouTube no tuvieron alertas en el último mes"
+    frases = []
+    for plat, n in alertas.items():
+        nombre = PLATFORM_DISPLAY[plat]
+        frases.append(f"{nombre} estuvo en alerta {_n_dias(n)}" if n else f"{nombre} no tuvo alertas")
+    return " y ".join(frases) + " en el último mes"
+
+
+def _render_ultimo_mes(franjas: dict[str, pd.DataFrame]) -> None:
+    alertas = {plat: int(dias["semaforo_rojo"].eq(True).sum()) for plat, dias in franjas.items()}
+    with st.container(border=True):
+        encabezado_grafico(
+            _titulo_mes(alertas),
+            "Cada casilla es un día. Un día entra en alerta cuando la señal de los últimos 3 días "
+            "supera en un 50 % o más la media de las 3 semanas anteriores.",
+        )
+        for plat, dias in franjas.items():
+            st.markdown(
+                f'<div class="reto-strip-label"><span>{_nombre_plataforma_html(plat)}</span>'
+                f'<span class="reto-strip-label-n">{_n_dias(alertas[plat])} en alerta</span></div>'
+                + _day_strip_html(dias),
+                unsafe_allow_html=True,
+            )
+        st.markdown(_LEGEND_HTML, unsafe_allow_html=True)
 
 
 # ------------------------------------------------------------------ #
@@ -478,65 +513,37 @@ def _render_desglose_alerta_x(df_x: pd.DataFrame) -> None:
 # ------------------------------------------------------------------ #
 
 def render_semaforo() -> None:
-    _render_section_header(
-        "Semáforo diario",
-        "Detecta picos inusuales de actividad el mismo día, antes de "
-        "clasificarlos.",
-    )
+    col_titulo, _ = st.columns([6, 1])
+    with col_titulo:
+        _render_section_header(
+            "Semáforo diario",
+            "Alerta temprana: detecta cada día si la actividad con señal de odio se sale "
+            "de lo habitual, antes de la clasificación detallada.",
+        )
 
     df = load_semaforo_diario()
-    if df.empty:
-        st.info(
-            "Todavía no hay datos en `processed.semaforo_diario`. Este panel se "
-            "llena automáticamente con la corrida diaria del pipeline — no hace "
-            "falta ninguna acción manual."
-        )
+    plataformas = _plataformas_presentes(df)
+    if not plataformas:
+        st.info("Todavía no hay datos. El semáforo se actualiza con el procesamiento diario.")
         return
 
-    plataformas = _plataformas_presentes(df)
+    series = {plat: df[df["platform"] == plat].sort_values("fecha") for plat in plataformas}
+    franjas = {plat: _ultimos_dias(serie) for plat, serie in series.items()}
 
-    # --- Estado actual: el semáforo, arriba de todo ---
-    cols = st.columns(len(plataformas)) if plataformas else []
-    for col, plat in zip(cols, plataformas):
-        df_p = df[df["platform"] == plat].sort_values("fecha")
-        ultima = df_p.iloc[-1]
+    for col, plat in zip(st.columns(2), _ORDEN_PLATAFORMAS):
         with col:
-            st.markdown(
-                _plat_card_html(
-                    PLATFORM_DISPLAY.get(plat, plat),
-                    ultima["semaforo_rojo"],
-                    ultima["fecha"],
-                    ultima["volumen_total"],
-                ),
-                unsafe_allow_html=True,
-            )
+            if plat in series:
+                ultima = series[plat].iloc[-1]
+                card = _plat_card_html(plat, ultima["semaforo_rojo"], ultima["fecha"], ultima["volumen_total"])
+            else:
+                card = _plat_card_html(plat, None, pd.NaT, None)
+            st.markdown(card, unsafe_allow_html=True)
 
-    if "youtube" in plataformas:
-        st.caption(
-            "En YouTube esta alerta todavía es una versión preliminar — tomá sus "
-            "resultados con más cautela que los de X."
-        )
-
-    # --- Últimos 30 días, de un vistazo ---
-    st.subheader("Últimos 30 días, de un vistazo")
-    for plat in plataformas:
-        df_p = df[df["platform"] == plat].sort_values("fecha")
-        corte = df_p["fecha"].max() - pd.Timedelta(days=DIAS_FRANJA - 1)
-        en_franja = df_p.loc[df_p["fecha"] >= corte, "semaforo_rojo"]
-        n_alertas = int(en_franja.map(lambda v: _norm_semaforo(v) is True).sum())
-        etiqueta = "día en alerta" if n_alertas == 1 else "días en alerta"
-        st.markdown(
-            f'<div class="reto-strip-label">{html.escape(PLATFORM_DISPLAY.get(plat, plat))} '
-            f'<span class="reto-strip-label-n">· {n_alertas} {etiqueta} en el último mes</span></div>',
-            unsafe_allow_html=True,
-        )
-        st.markdown(_day_strip_html(df_p), unsafe_allow_html=True)
-
-    st.markdown(_LEGEND_HTML, unsafe_allow_html=True)
+    _render_ultimo_mes(franjas)
 
     # --- ¿Qué disparó la alerta? (solo X) ---
-    if "x" in plataformas:
-        _render_desglose_alerta_x(df[df["platform"] == "x"].sort_values("fecha"))
+    if "x" in series:
+        _render_desglose_alerta_x(series["x"])
 
     # --- Detalle técnico, aparte ---
     with st.expander("Ver el detalle técnico"):
