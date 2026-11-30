@@ -1,29 +1,33 @@
 """Sección «Términos frecuentes» del dashboard."""
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-from typing import Any, List, Optional, Tuple
+import html
 import json
 import re
+import sys
 import unicodedata
-from collections import Counter
+from collections import Counter, deque
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any, List, Optional, Tuple
+
 import pandas as pd
-import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
 _HERE = Path(__file__).resolve().parent.parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-from components.constants import CATEGORIAS_LABELS, _expand_platforms, platform_label
-from components.ui import (
-    _apply_horizontal_bar_labels,
-    _render_section_header,
-    _role_can_access_raw,
+from components.anonimizacion import MENCION_MASCARA
+from components.chart_style import (
+    INK, MUTED, NAVY, SUBTLE, encabezado_grafico, fmt_int, fmt_pct, kpi_tarjetas, nota_fuente,
 )
-from components.exports import render_section_exports
-from components.db_helpers import load_filter_options, _pooled_conn
+from components.constants import CATEGORIAS_LABELS, _expand_platforms, platform_label
+from components.db_helpers import _pooled_conn, _public_medio_label, load_filter_options
+from components.exports import render_descargas_menu
+from components.terminos_familias import FAMILIAS, agrupar_variantes, etiqueta, familia_de, ocultar_menciones
+from components.ui import _render_section_header, _role_can_access_raw
 
 try:
     from terminos_exclusion_oficial import TERMINOS_EXCLUSION_LEMAS
@@ -39,6 +43,24 @@ except ImportError:
             break
 
 
+def filtros_terminos(
+    *,
+    plataformas: Iterable[str] = (),
+    medios: Iterable[str] = (),
+    categorias: Iterable[str] = (),
+    solo_candidatos: bool = True,
+    ultimas_horas: int | None = None,
+) -> dict:
+    """Construye los argumentos de caché de la sección y del precalentado."""
+    return dict(
+        platforms=tuple(plataformas) or None,
+        medios=tuple(medios) or None,
+        categorias=tuple(categorias) or None,
+        solo_candidatos=solo_candidatos,
+        ultimas_horas=ultimas_horas,
+    )
+
+
 @st.cache_data(ttl=86400, max_entries=64)
 def load_terminos(
     platforms: Optional[Tuple] = None,
@@ -47,6 +69,7 @@ def load_terminos(
     solo_candidatos: bool = True,
     ultimas_horas: Optional[int] = None,
 ) -> pd.DataFrame:
+    """Devuelve las combinaciones de matched_terms y su frecuencia en la columna n."""
     platforms = _expand_platforms(list(platforms) if platforms else None)
     medios = list(medios) if medios else None
     categorias = list(categorias) if categorias else None
@@ -78,7 +101,12 @@ def load_terminos(
 
     with _pooled_conn() as conn:
         df = pd.read_sql(
-            f"SELECT pm.matched_terms FROM processed.mensajes pm {join_clause} WHERE {where}",
+            f"""
+            SELECT pm.matched_terms, COUNT(*) AS n
+            FROM processed.mensajes pm {join_clause}
+            WHERE {where}
+            GROUP BY pm.matched_terms
+            """,
             conn, params=params,
         )
     return df
@@ -96,6 +124,9 @@ def _normalize_term_for_filter(token: str) -> str:
         c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn"
     )
     s = s.strip().strip("\"'`[](){}")
+    # Conserva la marca de mención antes de eliminar la puntuación.
+    if re.match(r"^[^\w@]*@", s):
+        return MENCION_MASCARA
     s = re.sub(r"^[^\w]+|[^\w]+$", "", s)
     s = re.sub(r"\s+", " ", s).strip()
     if not s:
@@ -104,7 +135,7 @@ def _normalize_term_for_filter(token: str) -> str:
         return ""
     if len(s) <= 1:
         return ""
-    return s
+    return ocultar_menciones(s)
 
 
 def _parse_and_normalize_matched_terms(value: Any) -> List[str]:
@@ -170,6 +201,15 @@ def _filter_counter_terminos_neutros(counter: Counter, exclude: frozenset) -> Co
     return out
 
 
+def _contar_terminos(df: pd.DataFrame) -> Counter[str]:
+    counter: Counter[str] = Counter()
+    for terms_raw, n in df.itertuples(index=False, name=None):
+        # Cada aparición cuenta, también cuando se repite dentro de la combinación.
+        for term in _parse_and_normalize_matched_terms(terms_raw):
+            counter[term] += n
+    return counter
+
+
 @st.cache_data(ttl=86400, max_entries=64)
 def compute_terminos_counter(
     platforms: Optional[Tuple] = None,
@@ -178,19 +218,8 @@ def compute_terminos_counter(
     solo_candidatos: bool = True,
     ultimas_horas: Optional[int] = None,
     filtro_neutros: bool = True,
-) -> Tuple[Counter, int, int]:
-    """
-    Hace el trabajo pesado en Python (parseo/normalización de matched_terms +
-    conteo + filtro de exclusión) UNA sola vez por combinación de filtros,
-    en vez de repetirlo en cada rerun de Streamlit (p. ej. al mover el
-    slider "Cantidad de términos", que no cambia estos datos de entrada).
-
-    load_terminos() ya está cacheada (ttl=300) — llamarla acá adentro con
-    los mismos parámetros es un cache-hit barato, no una query nueva.
-
-    Devuelve: (counter_filtrado, n_terminos_distintos_antes_del_filtro,
-    n_lemas_en_lista_de_exclusion).
-    """
+) -> tuple[Counter[str], int, int, dict[str, list[str]]]:
+    """Cuenta y agrupa los términos una vez por combinación de filtros."""
     df = load_terminos(
         platforms=platforms,
         medios=medios,
@@ -199,181 +228,371 @@ def compute_terminos_counter(
         ultimas_horas=ultimas_horas,
     )
 
-    all_terms: List[str] = []
-    for terms_raw in df["matched_terms"]:
-        all_terms.extend(_parse_and_normalize_matched_terms(terms_raw))
-
-    counter = Counter(all_terms)
+    counter = _contar_terminos(df)
     n_tokens_antes = len(counter)
 
     exclude = load_terminos_exclusion_set() if filtro_neutros else frozenset()
     if filtro_neutros:
         counter = _filter_counter_terminos_neutros(counter, exclude)
 
-    return counter, n_tokens_antes, len(exclude)
+    counter, variantes = agrupar_variantes(counter)
+    return counter, n_tokens_antes, len(exclude), variantes
 
 
-@st.cache_data(ttl=86400, max_entries=64)
-def generate_wordcloud_array(freqs: Tuple[Tuple[str, int], ...], max_words: int):
-    """
-    Genera la imagen de la wordcloud como array de numpy (picklable, apto
-    para @st.cache_data) a partir de una tupla de frecuencias ya ordenada
-    (hasheable). Evita recalcular el layout de la nube de palabras —
-    relativamente costoso — si counter y top_n no cambiaron entre reruns.
+_TITULO = "Términos de odio más frecuentes"
+_PERIODO_OPTIONS = {"Todo": None, "24 h": 24, "48 h": 48, "72 h": 72}
+_VISTAS = ("Mapa por familias", "Nube", "Ranking")
+_TOP_OPTIONS = (10, 25, 50)
+_TOP_FAMILIAS = 30
 
-    Imports perezosos: wordcloud y matplotlib solo se cargan la primera vez
-    que se visita esta sección, no en el arranque del proceso.
-    """
-    from wordcloud import WordCloud  # lazy: ~400ms en cold start
-    wc = WordCloud(
-        width=800, height=500, background_color="white",
-        colormap="Reds", max_words=max_words, min_font_size=10,
-    ).generate_from_frequencies(dict(freqs))
-    return wc.to_array()
+
+def _unir(elementos: list[str]) -> str:
+    if len(elementos) < 2:
+        return "".join(elementos)
+    return ", ".join(elementos[:-1]) + " y " + elementos[-1]
+
+
+def _entre_comillas(termino: str) -> str:
+    return f"«{etiqueta(termino)}»"
+
+
+def _selector(label, options, *, default, **kwargs):
+    if hasattr(st, "segmented_control"):
+        return st.segmented_control(label, options, default=default, **kwargs) or default
+    return st.radio(label, options, index=options.index(default), horizontal=True, **kwargs)
+
+
+def _alcance(plataformas, medios, categorias, periodo, solo_candidatos, filtro_neutros) -> str:
+    if plataformas or medios:
+        origen = [
+            _unir([ocultar_menciones(platform_label(p)) for p in plataformas]) or "todas las plataformas",
+            _unir(medios) or "todos los medios",
+        ]
+    else:
+        origen = ["todas las plataformas y medios"]
+    partes = [*origen, "todo el período" if periodo == "Todo" else f"las últimas {periodo}"]
+    if categorias:
+        partes.append(_unir([CATEGORIAS_LABELS[c] for c in categorias]))
+    if not solo_candidatos:
+        partes.append("incluidos los mensajes sin marca de candidato")
+    if not filtro_neutros:
+        partes.append("incluidos los términos neutros o genéricos")
+    return "Mostrando " + ", ".join(partes) + "."
+
+
+def _cuentas_familias(top: list[tuple[str, int]]) -> Counter[str]:
+    cuentas = Counter()
+    for termino, menciones in top:
+        cuentas[familia_de(termino)] += menciones
+    return cuentas
+
+
+def _render_leyenda(cuentas: Counter[str], total: int) -> None:
+    items = []
+    for familia, (nombre, color) in FAMILIAS.items():
+        cuota = fmt_pct(100 * cuentas[familia] / total)
+        items.append(
+            f'<span style="display:inline-flex;align-items:center;gap:6px">'
+            f'<span aria-hidden="true" style="width:10px;height:10px;background:{color}"></span>'
+            f'{html.escape(nombre)} · {cuota}</span>'
+        )
+    st.markdown(
+        f'<div style="display:flex;flex-wrap:wrap;gap:6px 16px;color:{MUTED};font-size:13px">'
+        + "".join(items) + "</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def _fig_mapa(top: list[tuple[str, int]], cuentas: Counter[str]) -> go.Figure:
+    familias = [familia for familia in FAMILIAS if cuentas[familia]]
+    ids_familias = [f"familia:{familia}" for familia in familias]
+    fig = go.Figure(go.Treemap(
+        ids=ids_familias + [f"termino:{termino}" for termino, _ in top],
+        parents=[""] * len(familias) + [f"familia:{familia_de(termino)}" for termino, _ in top],
+        labels=[FAMILIAS[familia][0] for familia in familias]
+        + [html.escape(etiqueta(termino)) for termino, _ in top],
+        values=[cuentas[familia] for familia in familias] + [n for _, n in top],
+        marker_colors=[FAMILIAS[familia][1] for familia in familias]
+        + [FAMILIAS[familia_de(termino)][1] for termino, _ in top],
+        branchvalues="total",
+        tiling=dict(packing="squarify", pad=3),
+        texttemplate="<b>%{label}</b><br>%{value:,.0f}",
+        textfont=dict(color="white"),
+        pathbar_visible=False,
+        hovertemplate="%{label} · %{value:,.0f} menciones · %{percentRoot:.1%} del total<extra></extra>",
+    ))
+    fig.update_layout(height=520, margin=dict(l=0, r=0, t=5, b=5), separators=",.")
+    return fig
+
+
+def _html_nube(top: list[tuple[str, int]]) -> str:
+    menciones_max = top[0][1]
+    palabras = deque()
+    for i, (termino, menciones) in enumerate(top):
+        nombre = html.escape(etiqueta(termino))
+        cifra = fmt_int(menciones)
+        color = FAMILIAS[familia_de(termino)][1]
+        tamano = max(13, menciones / menciones_max * 76)
+        palabra = (
+            f'<span title="{nombre} · {cifra} menciones" style="white-space:nowrap">'
+            f'<span style="font-weight:700;font-size:{tamano:g}px;color:{color}">{nombre}</span>'
+            f'<sup style="font-size:11px;color:{SUBTLE};margin-left:3px">{cifra}</sup></span>'
+        )
+        if i % 2:
+            palabras.appendleft(palabra)
+        else:
+            palabras.append(palabra)
+    return (
+        '<div style="display:flex;flex-wrap:wrap;align-items:baseline;justify-content:center;gap:2px 16px">'
+        + "".join(palabras) + "</div>"
+    )
+
+
+def _fig_ranking(top: list[tuple[str, int]]) -> go.Figure:
+    nombres = [html.escape(etiqueta(termino)) for termino, _ in top]
+    menciones = [n for _, n in top]
+    fig = go.Figure(go.Bar(
+        x=menciones,
+        y=nombres,
+        orientation="h",
+        marker_color=[FAMILIAS[familia_de(termino)][1] for termino, _ in top],
+        text=[fmt_int(n) for n in menciones],
+        textposition="outside",
+        textfont=dict(color=INK),
+        cliponaxis=False,
+        hovertemplate="%{y} · %{text} menciones<extra></extra>",
+    ))
+    fig.update_layout(
+        height=max(360, len(top) * 24),
+        margin=dict(l=8, r=18, t=8, b=10),
+        separators=",.",
+        showlegend=False,
+        xaxis=dict(range=[0, max(menciones) * 1.22], showticklabels=False),
+        yaxis=dict(type="category", categoryorder="array", categoryarray=nombres, autorange="reversed", automargin=True),
+    )
+    return fig
+
+
+def _titulo_mapa(familia: str, cuota: float) -> str:
+    if 30 <= cuota <= 36:
+        proporcion = "un tercio"
+    elif 23 <= cuota <= 27:
+        proporcion = "una cuarta parte"
+    elif 47 <= cuota <= 53:
+        proporcion = "la mitad"
+    else:
+        proporcion = fmt_pct(cuota)
+
+    titulares = {
+        "deshumanizacion": "La deshumanización es el lenguaje de odio más frecuente",
+        "insultos": "Los insultos y las vulgaridades son el lenguaje de odio más frecuente",
+        "politicas": "Las etiquetas políticas son el lenguaje de odio más frecuente",
+        "criminalizacion": "La criminalización y la violencia son el lenguaje de odio más frecuente",
+        "otros": "«Otros» es la familia con más menciones",
+    }
+    titular = titulares.get(familia, f"«{FAMILIAS[familia][0]}» es la familia con más menciones")
+    return f"{titular}: {proporcion} de las menciones"
+
+
+def _detalle_terminos(top, total, variantes) -> pd.DataFrame:
+    return pd.DataFrame([
+        {
+            "#": fmt_int(i),
+            "Término": etiqueta(termino),
+            "Menciones": fmt_int(n),
+            "Familia": FAMILIAS[familia_de(termino)][0],
+            "% del total": fmt_pct(100 * n / total),
+            "Variantes incluidas": ", ".join(etiqueta(variante) for variante in variantes.get(termino, [])),
+        }
+        for i, (termino, n) in enumerate(top, start=1)
+    ])
+
+
+def _nota_variantes(variantes: dict[str, list[str]]) -> str:
+    nota = (
+        "Las familias agrupan los términos por el tipo de lenguaje. "
+        "Los términos sin familia asignada van a «Otros»."
+    )
+    if variantes:
+        grupos = _unir([
+            f"{_entre_comillas(canonico)} incluye {_unir([_entre_comillas(v) for v in incluidas])}"
+            for canonico, incluidas in variantes.items()
+        ])
+        return f"Las variantes de un mismo término se agrupan: {grupos}. {nota}"
+    return nota
+
+
+@st.fragment
+def _render_vistas(top, mapa, ranking, cuentas, dominante, cuota, variantes, solo_candidatos) -> None:
+    lider, menciones_lider = top[0]
+    with st.container(border=True, key="term_resultados"):
+        st.html(
+            "<style>.st-key-term_resultados{margin-top:12px}"
+            ".st-key-term_vista button,.st-key-term_topn button{padding-inline:5px}</style>"
+        )
+        cabecera, controles = st.columns([3, 2])
+        with controles:
+            col_vista = col_top = controles
+            if st.session_state.get("term_vista") == "Ranking":
+                col_vista, col_top = st.columns([3, 2])
+            with col_vista:
+                vista = _selector(
+                    "Vista", _VISTAS, default=_VISTAS[0], key="term_vista",
+                    label_visibility="collapsed",
+                )
+            if vista == "Ranking":
+                with col_top:
+                    top_n = _selector(
+                        "Cantidad de términos", _TOP_OPTIONS, default=25,
+                        format_func=lambda n: f"Top {n}", key="term_topn", label_visibility="collapsed",
+                    )
+
+        with cabecera:
+            if vista == "Mapa por familias":
+                encabezado_grafico(
+                    _titulo_mapa(dominante, cuota),
+                    "Cada rectángulo es un término; su tamaño, las veces que aparece. El color indica la familia de lenguaje.",
+                )
+            elif vista == "Nube":
+                nombres = [_entre_comillas(termino) for termino, _ in top[:3]]
+                titulo = f"{_unir(nombres)}, los términos que más se repiten"
+                if len(nombres) == 1:
+                    titulo = f"{nombres[0]}, el único término de la nube"
+                encabezado_grafico(
+                    titulo,
+                    "Tamaño de la palabra según sus menciones; el número indica cuántas. Color según la familia de lenguaje.",
+                )
+            else:
+                mensajes = "candidatos" if solo_candidatos else "seleccionados"
+                encabezado_grafico(
+                    f"{_entre_comillas(lider)} encabeza el ranking con {fmt_int(menciones_lider)} menciones",
+                    f"Menciones de cada término en los mensajes {mensajes}. Color según la familia de lenguaje.",
+                )
+
+        _render_leyenda(cuentas, sum(cuentas.values()))
+        if vista == "Mapa por familias":
+            st.plotly_chart(mapa, use_container_width=True, theme=None, key="term_mapa")
+        elif vista == "Nube":
+            st.markdown(_html_nube(top[:_TOP_FAMILIAS]), unsafe_allow_html=True)
+        else:
+            fig = ranking if top_n == _TOP_OPTIONS[-1] else _fig_ranking(top[:top_n])
+            st.plotly_chart(fig, use_container_width=True, theme=None, key="term_ranking")
+        nota_fuente(_nota_variantes(variantes), font_size=12.5)
 
 
 def render_terminos():
-    _render_section_header(
-        "Términos de odio más frecuentes",
-        "Términos detectados en mensajes candidatos a odio; por defecto se filtran lemas neutros o genéricos.",
-    )
+    cabecera, descargas = st.columns([6, 1])
+    with cabecera:
+        _render_section_header(
+            _TITULO,
+            "Palabras del diccionario de odio que aparecen en los mensajes candidatos, de la más a la menos frecuente.",
+        )
 
     opts = load_filter_options(_role_can_access_raw())
+    medios_por_nombre = {}
+    for medio in opts["medios"]:
+        nombre = ocultar_menciones(_public_medio_label(medio) or MENCION_MASCARA)
+        medios_por_nombre.setdefault(nombre, []).append(medio)
 
-    fc1, fc2, fc3, fc4, fc5 = st.columns([1, 1, 1, 1, 1])
+    fc1, fc2, fc3, fc4, fc5 = st.columns([1, 1, 1, 1.4, 0.7], vertical_alignment="bottom")
     sel_platforms = fc1.multiselect(
         "Plataforma", opts["platforms"], default=[], key="term_plat",
-        format_func=platform_label,
+        format_func=lambda p: ocultar_menciones(platform_label(p)),
         placeholder="Todas las plataformas",
     )
     sel_medios = fc2.multiselect(
-        "Medio", opts["medios"], default=[], key="term_med",
+        "Medio", sorted(medios_por_nombre), default=[], key="term_med",
         placeholder="Todos los medios",
     )
     sel_cats = fc3.multiselect(
         "Categoría de odio",
-        options=list(CATEGORIAS_LABELS.keys()),
-        format_func=lambda x: CATEGORIAS_LABELS.get(x, x),
+        options=list(CATEGORIAS_LABELS),
+        format_func=CATEGORIAS_LABELS.get,
         default=[], key="term_cat",
         placeholder="Todas las categorías",
     )
-    PERIODO_OPTIONS = {"Todo": None, "24 hs": 24, "48 hs": 48, "72 hs": 72}
-    sel_periodo = fc4.selectbox(
-        "Período", options=list(PERIODO_OPTIONS.keys()), index=0, key="term_periodo",
-    )
-    solo_candidatos = fc5.checkbox(
-        "Solo candidatos a odio",
-        value=True,
-        key="term_cand",
-        help="Incluye mensajes con candidato a odio o con coincidencia en el lexicón (útil para YouTube).",
-    )
+    with fc4:
+        periodo = _selector(
+            "Período", tuple(_PERIODO_OPTIONS), default="Todo", key="term_periodo",
+            help="Se cuenta por fecha de ingreso al sistema, para que los comentarios de YouTube recién cargados aparezcan en 24/48/72 h.",
+        )
+    with fc5.popover("Opciones"):
+        solo_candidatos = st.checkbox(
+            "Solo candidatos a odio",
+            value=True, key="term_cand",
+            help="Mensajes marcados como candidatos o con coincidencia en el diccionario.",
+        )
+        n_exclusion = len(load_terminos_exclusion_set())
+        filtro_neutros = st.checkbox(
+            "Ocultar términos neutros o genéricos",
+            value=True, key="term_filtro_neutros",
+            help=f"Excluye los {fmt_int(n_exclusion)} lemas de la lista oficial.",
+        )
 
-    filtro_neutros = st.checkbox(
-        "Ocultar términos neutros / genéricos (lista oficial)",
-        value=True,
-        key="term_filtro_neutros",
-        help=(
-            "Excluye lemas definidos en el repositorio (terminos_exclusion_oficial.py). "
-            "Para ampliar la lista: JSON + sync en automatizacion_diaria."
-        ),
-    )
-    st.caption(
-        "**Período:** usa la fecha de **ingreso al sistema** (`processed_at`), no solo la publicación del mensaje, "
-        "para que comentarios de YouTube recién cargados aparezcan en 24/48/72 h."
-    )
+    alcance = _alcance(sel_platforms, sel_medios, sel_cats, periodo, solo_candidatos, filtro_neutros)
+    st.markdown(f'<p style="font-size:13px;color:{MUTED}">{html.escape(alcance)}</p>', unsafe_allow_html=True)
 
-    df = load_terminos(
-        platforms=tuple(sel_platforms) if sel_platforms else None,
-        medios=tuple(sel_medios) if sel_medios else None,
-        categorias=tuple(sel_cats) if sel_cats else None,
+    filtros = filtros_terminos(
+        plataformas=sel_platforms,
+        medios=(medio for nombre in sel_medios for medio in medios_por_nombre[nombre]),
+        categorias=sel_cats,
         solo_candidatos=solo_candidatos,
-        ultimas_horas=PERIODO_OPTIONS[sel_periodo],
+        ultimas_horas=_PERIODO_OPTIONS[periodo],
     )
-
-    if df.empty:
+    if load_terminos(**filtros).empty:
         st.warning("No hay términos detectados con los filtros seleccionados.")
         return
 
-    counter, n_tokens_antes, n_exclusion = compute_terminos_counter(
-        platforms=tuple(sel_platforms) if sel_platforms else None,
-        medios=tuple(sel_medios) if sel_medios else None,
-        categorias=tuple(sel_cats) if sel_cats else None,
-        solo_candidatos=solo_candidatos,
-        ultimas_horas=PERIODO_OPTIONS[sel_periodo],
-        filtro_neutros=filtro_neutros,
+    counter, n_tokens_antes, n_exclusion, variantes = compute_terminos_counter(
+        **filtros, filtro_neutros=filtro_neutros,
     )
-
-    if filtro_neutros and n_exclusion == 0:
-        st.warning(
-            "La lista de exclusiones oficial está vacía. Revisa el despliegue de `terminos_exclusion_oficial.py`."
-        )
+    if filtro_neutros and not n_exclusion:
+        st.warning("La lista oficial de exclusión está vacía. Revisa el despliegue de la lista.")
     if not counter:
         st.warning(
             "No quedan términos tras aplicar el filtro. "
-            "Desactiva «Ocultar términos neutros» o amplía plataforma/medio/período."
+            "Desactiva «Ocultar términos neutros o genéricos» o amplía la plataforma, el medio o el período."
         )
         return
-    if filtro_neutros and n_tokens_antes:
-        st.caption(
-            f"Términos distintos: {len(counter):,} tras filtro ({n_tokens_antes:,} antes; "
-            f"{n_exclusion:,} lemas en lista oficial)."
-        )
 
-    @st.fragment
-    def _render_terminos_resultados():
-        _nc = len(counter)
-        _max_n = min(50, max(1, _nc))
-        _min_n = min(10, _max_n)
-        top_n = st.slider(
-            "Cantidad de términos",
-            _min_n,
-            _max_n,
-            min(25, _max_n),
-            key="term_topn",
-        )
-        top_terms = counter.most_common(top_n)
+    top = sorted(counter.items(), key=lambda par: (-par[1], par[0]))[:100]
+    top_familias = top[:_TOP_FAMILIAS]
+    cuentas = _cuentas_familias(top_familias)
+    dominante = cuentas.most_common(1)[0][0]
+    cuota = 100 * cuentas[dominante] / sum(cuentas.values())
+    lider, menciones_lider = top[0]
+    detalle_lider = f"{fmt_int(menciones_lider)} menciones"
+    if lider in variantes:
+        detalle_lider += f" (con {_unir([_entre_comillas(v) for v in variantes[lider]])})"
+    detalle_distintos = (
+        f"tras excluir los neutros ({fmt_int(n_tokens_antes)} antes)"
+        if filtro_neutros else "incluye términos neutros o genéricos"
+    )
+    kpi_tarjetas([
+        ("Términos distintos", fmt_int(len(counter)), detalle_distintos),
+        ("Término más frecuente", _entre_comillas(lider), detalle_lider),
+        ("Familia más presente", FAMILIAS[dominante][0], f"{fmt_pct(cuota)} de las menciones de los 30 primeros"),
+    ], value_colors=[NAVY, INK, FAMILIAS[dominante][1]], color_detalle=MUTED)
 
-        col1, col2 = st.columns([1, 1])
+    mapa = _fig_mapa(top_familias, cuentas)
+    ranking = _fig_ranking(top[:_TOP_OPTIONS[-1]])
+    _render_vistas(top, mapa, ranking, cuentas, dominante, cuota, variantes, solo_candidatos)
 
-        with col1:
-            df_terms = pd.DataFrame(top_terms, columns=["Término", "Frecuencia"])
-            fig = px.bar(
-                df_terms, x="Frecuencia", y="Término", orientation="h",
-                color="Frecuencia",
-                color_continuous_scale=[[0, "#FFF5F5"], [0.5, "#F56565"], [1, "#C0392B"]],
-                title=f"Top {top_n} términos más frecuentes",
-            )
-            fig.update_layout(height=max(400, top_n * 22), yaxis=dict(autorange="reversed"), showlegend=False)
-            _apply_horizontal_bar_labels(fig)
-            st.plotly_chart(fig, use_container_width=True, theme=None)
+    detalle = _detalle_terminos(top, sum(counter.values()), variantes)
+    with st.expander("Ver la tabla de los 100 términos más frecuentes"):
+        st.dataframe(detalle, use_container_width=True, hide_index=True)
 
-        with col2:
-            if counter:
-                freqs = tuple(counter.most_common())  # tupla ordenada y hasheable, para la caché
-                wc_array = generate_wordcloud_array(freqs, top_n)
-
-                import matplotlib.pyplot as plt  # lazy: ~300ms en cold start
-                fig_wc, ax = plt.subplots(figsize=(10, 6))
-                ax.imshow(wc_array, interpolation="bilinear")
-                ax.axis("off")
-                st.pyplot(fig_wc)
-
-        st.markdown("### Detalle")
-        df_all = pd.DataFrame(counter.most_common(100), columns=["Término", "Frecuencia"])
-        st.dataframe(df_all, use_container_width=True, hide_index=True)
-
-        render_section_exports(
-            section_key="terminos_frecuentes",
-            section_title="Términos de odio más frecuentes",
+    with descargas:
+        render_descargas_menu(
+            "terminos_frecuentes",
+            _TITULO,
             csv_items=[
-                ("terminos_top", df_terms if "df_terms" in locals() else pd.DataFrame()),
-                ("terminos_detalle", df_all if "df_all" in locals() else pd.DataFrame()),
-                ("mensajes_filtrados", df),
+                ("ranking", detalle.head(_TOP_OPTIONS[-1]).drop(columns=["#", "% del total"])),
+                ("detalle_de_los_100_primeros", detalle),
             ],
             fig_items=[
-                {"title": "Top términos frecuentes", "fig": fig if "fig" in locals() else None, "kind": "plotly"},
-                {"title": "Nube de palabras", "fig": fig_wc if "fig_wc" in locals() else None, "kind": "matplotlib"},
+                {"title": "Mapa por familias", "fig": mapa, "kind": "plotly"},
+                {"title": "Ranking", "fig": ranking, "kind": "plotly"},
             ],
+            bajo_demanda=True,
         )
-
-    _render_terminos_resultados()

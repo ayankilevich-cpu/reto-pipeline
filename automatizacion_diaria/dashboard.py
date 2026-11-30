@@ -110,17 +110,6 @@ def _firma_ultima_corrida() -> Optional[str]:
         return None
 
 
-def _warm_wordcloud(compute_fn, wc_fn) -> None:
-    """Nube por defecto: mismos argumentos y top_n que render_terminos sin tocar widgets."""
-    counter, _, _ = compute_fn(
-        platforms=None, medios=None, categorias=None,
-        solo_candidatos=True, ultimas_horas=None, filtro_neutros=True,
-    )
-    if counter:
-        _max_n = min(50, max(1, len(counter)))
-        wc_fn(tuple(counter.most_common()), min(25, _max_n))
-
-
 def _precalentar_cache() -> None:
     """Ejecuta load_* de secciones públicas para llenar @st.cache_data.
 
@@ -141,12 +130,13 @@ def _precalentar_cache() -> None:
     from secciones.ranking_medios import load_ranking_medios
     from secciones.analisis_contextual import load_analisis_semanal
     from secciones.semaforo_diario import load_semaforo_diario
-    from secciones.terminos_frecuentes import load_terminos, compute_terminos_counter, generate_wordcloud_array
+    from secciones.terminos_frecuentes import compute_terminos_counter, filtros_terminos, load_terminos
     from secciones.delitos_odio import (
         load_crime_totals, load_crime_solved, load_authors_age,
         load_investigations_sex, load_fiscalia_motives, load_fiscalia_articles,
     )
 
+    filtros_frecuentes = filtros_terminos()
     llamadas = [
         ("load_filter_options",           lambda: load_filter_options(False)),
         ("load_kpis",                     lambda: load_kpis(False, None, None)),
@@ -163,9 +153,8 @@ def _precalentar_cache() -> None:
         ("_load_valid_media_map",         lambda: _load_valid_media_map()),
         ("load_analisis_semanal",         lambda: load_analisis_semanal()),
         ("load_semaforo_diario",          lambda: load_semaforo_diario()),
-        ("load_terminos",                 lambda: load_terminos(platforms=None, medios=None, categorias=None, solo_candidatos=True, ultimas_horas=None)),
-        ("compute_terminos_counter",      lambda: compute_terminos_counter(platforms=None, medios=None, categorias=None, solo_candidatos=True, ultimas_horas=None, filtro_neutros=True)),
-        ("generate_wordcloud_array",      lambda: _warm_wordcloud(compute_terminos_counter, generate_wordcloud_array)),
+        ("load_terminos",                 lambda: load_terminos(**filtros_frecuentes)),
+        ("compute_terminos_counter",      lambda: compute_terminos_counter(**filtros_frecuentes, filtro_neutros=True)),
         ("load_gold_full",                lambda: load_gold_full()),
         ("load_crime_totals",             lambda: load_crime_totals()),
         ("load_crime_solved",             lambda: load_crime_solved()),
