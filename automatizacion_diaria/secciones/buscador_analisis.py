@@ -411,6 +411,9 @@ def render_buscador_terminos() -> None:
             "Busca una palabra o frase en los comentarios a medios monitorizados y obtén cuándo aparece, dónde y qué dice la IA. "
             "Los mensajes se muestran anonimizados.",
         )
+    with descargas:
+        # Retira el menú anterior mientras se prepara la búsqueda activa.
+        menu = st.empty()
     st.html(
         '<style>.st-key-buscador_panel{background:#F8FAFC;border:1px solid #E3E8EF;border-radius:12px}'
         '.st-key-buscador_cifras div[style*="white-space:nowrap"]{white-space:normal!important}</style>'
@@ -449,7 +452,7 @@ def render_buscador_terminos() -> None:
         _ia(datos)
     publica = _muestra_publica(muestra)
     _mensajes(publica, termino, filtros)
-    with descargas:
+    with menu.container():
         _descargas(publica, datos, evolucion, medios)
     nota_fuente(
         "Fuente: ReTo · Fundación CIEDES. Búsqueda en los comentarios de los medios monitorizados. "
