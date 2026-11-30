@@ -17,17 +17,40 @@ FAMILIAS = {
 
 TERMINO_FAMILIA = {
     "basura": "deshumanizacion", "gentuza": "deshumanizacion", "escoria": "deshumanizacion",
-    "perro": "deshumanizacion", "parasitos": "deshumanizacion",
+    "perro": "deshumanizacion", "parasito": "deshumanizacion",
     "mierda": "insultos", "puta": "insultos", "culo": "insultos", "maricon": "insultos",
     "sinverguenza": "insultos",
     "facha": "politicas", "trump": "politicas", "vox": "politicas", "izquierda": "politicas",
     "fascistas": "politicas",
     "criminal": "criminalizacion", "delincuentes": "criminalizacion", "terroristas": "criminalizacion",
     "asesinos": "criminalizacion", "guerra": "criminalizacion",
-    "verguenza": "otros", "vagos": "otros",
+    "verguenza": "otros", "vago": "otros",
 }
 
-VARIANTES = {"fachas": "facha", "basura de": "basura", "puto": "puta"}
+VARIANTES = {
+    "fachas": "facha",
+    "basura de": "basura",
+    "puto": "puta",
+    "sinverguenzas": "sinverguenza",
+    "criminales": "criminal",
+    "vagos": "vago",
+    "perros": "perro",
+    "parasitos": "parasito",
+    "feminazis": "feminazi",
+    "ladrones": "ladron",
+    "inutiles": "inutil",
+    "tontos": "tonto",
+    "miserables": "miserable",
+    "ilegales": "ilegal",
+    "subnormales": "subnormal",
+    "corruptos": "corrupto",
+    "cobardes": "cobarde",
+    "ignorantes": "ignorante",
+    "socialistas": "socialista",
+    "mierda de": "mierda",
+    "verguenza de": "verguenza",
+    "pedazo de": "pedazo",
+}
 
 ETIQUETA_MOSTRAR = {
     "cancer": "cáncer", "carcel": "cárcel", "corrupcion": "corrupción",
