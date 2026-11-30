@@ -1,5 +1,6 @@
 """Sección "Dataset Gold" del dashboard RETO."""
 import sys
+from html import escape
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent.parent
@@ -20,7 +21,11 @@ from components.constants import (
     SEMANTIC_COLORS,
 )
 from components.ui import _render_section_header, _apply_horizontal_bar_labels, _is_viewer
-from components.exports import render_section_exports
+from components.exports import render_descargas_menu, render_section_exports
+from components.chart_style import (
+    INK, INT_COLOR, INT_LABEL, MUTED, NAVY,
+    encabezado_grafico, fmt_int, fmt_pct, fmt_proporcion, kpi_tarjetas, nota_fuente,
+)
 from components.db_helpers import load_gold_full
 from components.anonimizacion import tabla_publica
 
@@ -569,295 +574,221 @@ def render_gold_dataset():
     )
 
 
-_INTENSIDAD_LABELS_GUEST = {
-    1: "1 — Leve",
-    2: "2 — Ofensivo",
-    3: "3 — Hostil / Incitación",
+_ETIQUETAS = {
+    "Odio": ("#A32D2D", "#FFF"),
+    "No odio": ("#D5DEE8", INK),
+    "Dudoso": ("#E8C27A", "#5A4210"),
+}
+_NIVELES = {
+    1: INT_LABEL["1"].replace("Baja", "Leve"),
+    2: INT_LABEL["2"].replace("Media", "Ofensivo"),
+    3: INT_LABEL["3"].replace("Alta", "Hostil o incitación"),
 }
 
 
-def render_dataset_validado_guest() -> None:
-    """Versión simplificada del dataset gold para el perfil visualizador/invitado."""
-    _render_section_header(
-        "Dataset validado",
-        "Mensajes revisados manualmente por el proyecto ReTo.",
+def _resumen_validado(df):
+    """Resume la validación sin transportar identificadores ni campos de texto."""
+    es_odio = df["y_odio_bin"].eq(1)
+    etiquetas = pd.Series({
+        "Odio": int(es_odio.sum()),
+        "No odio": int(df["y_odio_final"].eq("No Odio").sum()),
+        "Dudoso": int(df["y_odio_final"].eq("Dudoso").sum()),
+    }, name="Mensajes").rename_axis("Etiqueta")
+    plataforma = df["platform_label"].where(df["platform_label"].isin(["X", "YouTube"]), "Otra plataforma")
+    plataformas = (
+        pd.DataFrame({"Plataforma": plataforma, "Odio": es_odio})
+        .groupby("Plataforma")["Odio"].agg(Mensajes="size", Odio="sum")
     )
+    plataformas["% de odio"] = plataformas["Odio"] / plataformas["Mensajes"] * 100
+    plataformas = plataformas.sort_values("% de odio", ascending=False)
 
+    odio = df.loc[es_odio]
+    categoria = odio["y_categoria_final"].map(CATEGORIAS_LABELS).rename("Categoría")
+    categorias = categoria.value_counts().rename("Mensajes")
+    nivel = pd.to_numeric(odio["y_intensidad_final"], errors="coerce")
+    nivel = nivel.where(nivel.isin(_NIVELES))
+    intensidad = nivel.value_counts().reindex(_NIVELES, fill_value=0).astype(int)
+    por_categoria = pd.crosstab(categoria, nivel).reindex(columns=_NIVELES, fill_value=0)
+    porcentajes = por_categoria.div(por_categoria.sum(axis=1), axis=0).mul(100)
+    return etiquetas, plataformas, categorias, intensidad, por_categoria, porcentajes.sort_values(3, ascending=False)
+
+
+def _barra_apilada(segmentos):
+    partes = [
+        f"<span style='width:{pct}%;background:{fondo};color:{color};text-align:center;overflow:hidden' "
+        f"title='{escape(etiqueta)} · {fmt_pct(pct)}'>{fmt_pct(pct, 0) if pct >= 9 else ''}</span>"
+        for etiqueta, pct, fondo, color in segmentos if pct > 0
+    ]
+    return "<div style='display:flex;border-radius:5px;overflow:hidden;line-height:24px;background:#F2F4F7'>" + "".join(partes) + "</div>"
+
+
+def _leyenda(items):
+    return "<div style='display:flex;gap:6px 16px;flex-wrap:wrap;margin:8px 0;font-size:13px'>" + "".join(
+        f"<span><span style='display:inline-block;width:10px;height:10px;margin-right:5px;background:{color}'></span>{escape(label)}</span>"
+        for label, color in items
+    ) + "</div>"
+
+
+def _filas_barras(serie, titulo, color, base, *, porcentajes=False):
+    ancho = 100 if porcentajes else max(serie.max(), 1)
+    formatear = fmt_pct if porcentajes else fmt_int
+    rows = []
+    for i, (label, n) in enumerate(serie.items()):
+        rows.append(
+            f"<div style='display:grid;grid-template-columns:minmax(110px,1.3fr) 1fr 68px;align-items:center;gap:8px;margin:7px 0;font-size:13px'>"
+            f"<span>{escape(str(label))}</span><div style='background:#F2F4F7;border-radius:3px'>"
+            f"<div style='width:{100*n/ancho}%;height:9px;border-radius:3px;background:{color if i == 0 else base}'></div></div>"
+            f"<strong style='text-align:right'>{formatear(n)}</strong></div>"
+        )
+    st.markdown("".join(rows), unsafe_allow_html=True)
+    colores = [color] + [base] * (len(serie) - 1)
+    fig = go.Figure(go.Bar(
+        x=serie.tolist(), y=serie.index.tolist(), orientation="h", marker_color=colores,
+        text=[formatear(n) for n in serie], textposition="outside", cliponaxis=False,
+        hovertemplate="%{y} · %{text}<extra></extra>",
+    ))
+    fig.update_layout(height=max(215, 90 + 36 * len(serie)), yaxis=dict(type="category", autorange="reversed"),
+                      xaxis=dict(range=[0, ancho * 1.18], visible=False), margin=dict(l=20, r=46, t=24, b=20))
+    return {"title": titulo, "fig": fig, "kind": "plotly"}
+
+
+def _figura_apilada(titulo, frame, colores, nombres):
+    fig = go.Figure()
+    for clave in frame:
+        fig.add_bar(
+            x=frame[clave].tolist(), y=frame.index.tolist(), orientation="h",
+            name=nombres[clave], marker_color=colores[clave],
+            text=[fmt_pct(n) if n else "" for n in frame[clave]],
+            hovertemplate="%{y} · %{fullData.name} · %{text}<extra></extra>",
+        )
+    fig.update_layout(barmode="stack", height=max(170, 95 + 36 * len(frame)),
+                      yaxis=dict(type="category", autorange="reversed"),
+                      xaxis=dict(range=[0, 100], visible=False), margin=dict(t=25, b=35, r=20),
+                      legend=dict(orientation="h", y=-0.08))
+    return {"title": titulo, "fig": fig, "kind": "plotly"}
+
+
+def _titulo_validacion(pct, plataformas):
+    fraccion = fmt_proporcion(pct)
+    titulo = (
+        "Uno de cada tres mensajes revisados es odio"
+        if fraccion == "un tercio"
+        else f"El {fraccion} de los mensajes revisados es odio"
+        if fraccion.endswith("%")
+        else f"{fraccion.capitalize()} de los mensajes revisados es odio"
+    )
+    if not plataformas.empty:
+        plataforma, mayor = next(iter(plataformas.items()))
+        proporcion = "casi la mitad" if 44 <= mayor < 50 else fmt_proporcion(mayor)
+        titulo += f"; en {plataforma}, {proporcion}"
+    return titulo
+
+
+def _render_validacion(etiquetas, plataformas, total):
+    pct = etiquetas.mul(100 / total).tolist()
+    titulo = _titulo_validacion(pct[0], plataformas["% de odio"])
+    encabezado_grafico(titulo, "Resultado de la validación humana.")
+    segmentos = [(label, valor, *_ETIQUETAS[label]) for label, valor in zip(etiquetas.index, pct)]
     st.markdown(
-        "Esta sección muestra el conjunto de mensajes revisados manualmente "
-        "por el proyecto ReTo. La validación humana permite contrastar y mejorar "
-        "el análisis automatizado de la plataforma, aportando criterios homogéneos, "
-        "trazabilidad y mayor rigor metodológico."
+        _barra_apilada(segmentos)
+        + _leyenda((f"{label} · {fmt_int(n)}", _ETIQUETAS[label][0]) for label, n in etiquetas.items()),
+        unsafe_allow_html=True,
     )
+    barra = _figura_apilada(titulo, pd.DataFrame([pct], index=["Validación humana"], columns=etiquetas.index),
+                           {k: v[0] for k, v in _ETIQUETAS.items()}, {k: k for k in etiquetas.index})
+    fig_plat = _filas_barras(plataformas["% de odio"], "Odio por plataforma", "#A32D2D", "#D98C86", porcentajes=True)
+    nota_fuente("% de odio sobre los mensajes validados de cada plataforma.")
+    return [barra, fig_plat]
 
-    df = tabla_publica(load_gold_full())
+
+def _render_categorias(categorias, total_odio):
+    if categorias.empty:
+        encabezado_grafico("Tipo de odio", "Aún no hay categorías de odio registradas.")
+        return []
+    primeras = categorias.head(2)
+    proporcion = fmt_proporcion(primeras.sum() / total_odio * 100)
+    if len(primeras) == 2 and proporcion == "tres de cada cuatro":
+        nombres = [nombre.split(" / ")[0].lower() for nombre in primeras.index]
+        titulo = f"El odio {nombres[0]} y el {nombres[1]} suman {proporcion} casos"
+    else:
+        titulo = f"{categorias.index[0]} es la categoría más frecuente ({fmt_pct(categorias.iloc[0]/total_odio*100)})"
+    encabezado_grafico(titulo, "Mensajes validados como odio, por categoría.")
+    return [_filas_barras(categorias, titulo, NAVY, "#8AA4BF")]
+
+
+def _render_intensidad(intensidad, porcentajes):
+    if porcentajes.empty:
+        encabezado_grafico("Intensidad por categoría", "Aún no hay datos de intensidad por categoría.")
+        return []
+    pct = intensidad.div(intensidad.sum()).mul(100)
+    categoria, maximo = porcentajes.index[0], porcentajes[3].iloc[0]
+    titulo = f"El odio {categoria.split(' / ')[0].lower()} es el que con más frecuencia llega a la hostilidad ({fmt_pct(maximo)})"
+    encabezado_grafico(
+        titulo,
+        f"Intensidad de los mensajes de odio validados, por categoría. En total: {fmt_pct(pct[1])} leve, "
+        f"{fmt_pct(pct[2])} ofensivo y {fmt_pct(pct[3])} hostil.",
+    )
+    st.markdown(_leyenda((nombre, INT_COLOR[str(n)]) for n, nombre in _NIVELES.items()), unsafe_allow_html=True)
+    grid = "display:grid;grid-template-columns:minmax(105px,1fr) 3fr 72px;gap:10px;align-items:center;margin:6px 0;font-size:13px"
+    filas = [f"<div style='{grid};font-weight:600'><span>Categoría</span><span>Intensidad</span><span style='text-align:right'>% hostil</span></div>"]
+    for categoria, row in porcentajes.iterrows():
+        segmentos = [
+            (_NIVELES[n], row[n], INT_COLOR[str(n)], "#FFF" if n == 3 else INK)
+            for n in _NIVELES
+        ]
+        filas.append(
+            f"<div style='{grid}'><span>{escape(categoria)}</span>{_barra_apilada(segmentos)}"
+            f"<strong style='color:#A32D2D;text-align:right'>{fmt_pct(row[3])}</strong></div>"
+        )
+    st.markdown("".join(filas), unsafe_allow_html=True)
+    return [_figura_apilada(titulo, porcentajes, {n: INT_COLOR[str(n)] for n in _NIVELES}, _NIVELES)]
+
+
+def render_dataset_validado_guest() -> None:
+    """Presenta exclusivamente agregados de la validación humana."""
+    cabecera, descargas = st.columns([6, 1])
+    with cabecera:
+        _render_section_header(
+            "Dataset validado",
+            "Mensajes revisados uno a uno por el equipo del proyecto. Es la referencia humana con la que se contrasta y mejora la clasificación automática.",
+        )
+    df = load_gold_full()
     if df.empty:
         st.info("Todavía no hay mensajes validados disponibles para mostrar.")
         return
 
-    total = int(len(df))
-    n_odio = int((df["y_odio_bin"] == 1).sum())
-    n_no_odio = int((df["y_odio_final"] == "No Odio").sum())
-    n_dudoso = int((df["y_odio_final"] == "Dudoso").sum())
+    etiquetas, plataformas, categorias, intensidad, por_categoria, porcentajes = _resumen_validado(df)
+    total = len(df)
+    recuento = plataformas["Mensajes"]
+    kpi_tarjetas([
+        ("Mensajes validados", fmt_int(total), f"{fmt_int(recuento.get('X', 0))} de X · {fmt_int(recuento.get('YouTube', 0))} de YouTube"),
+        *((label, fmt_int(n), f"{fmt_pct(n/total*100)} del total") for label, n in etiquetas.items()),
+    ], value_colors=[NAVY, "#A32D2D"], color_detalle=MUTED)
+    izquierda, derecha = st.columns(2)
+    with izquierda, st.container(border=True):
+        figuras = _render_validacion(etiquetas, plataformas, total)
+    with derecha, st.container(border=True):
+        figuras += _render_categorias(categorias, etiquetas["Odio"])
+    with st.container(border=True):
+        figuras += _render_intensidad(intensidad, porcentajes)
 
-    def _pct(value: int) -> str:
-        return f"{value / total * 100:.1f}%" if total else "0%"
-
-    plataformas_presentes = sorted(
-        [p for p in df["platform_label"].dropna().unique() if str(p).strip()]
+    intensidad_csv = por_categoria.rename(columns=_NIVELES).reset_index().melt(
+        id_vars="Categoría", var_name="Intensidad", value_name="Mensajes"
     )
-    plataformas_str = " · ".join(plataformas_presentes) if plataformas_presentes else "—"
-    n_categorias = len(CATEGORIAS_LABELS)
+    with descargas:
+        render_descargas_menu("dataset_validado", "Dataset validado", [
+            ("resumen_por_etiqueta", etiquetas.reset_index()),
+            ("resumen_por_categoria", categorias.reset_index()),
+            ("intensidad_por_categoria", intensidad_csv),
+            ("resumen_por_plataforma", plataformas.round(1).reset_index()),
+        ], figuras, bajo_demanda=True)
 
-    st.markdown(f"""
-<style>
-.guest-metric-grid {{
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-    gap: 16px;
-    margin: 8px 0 24px 0;
-}}
-.guest-metric-card {{
-    background-color: #1B3A6B;
-    border-radius: 12px;
-    padding: 18px;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-    color: white;
-    text-align: center;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    min-height: 124px;
-}}
-.guest-metric-card .label {{
-    font-size: 13px;
-    font-weight: 400;
-    opacity: 0.85;
-    margin-bottom: 8px;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-}}
-.guest-metric-card .value {{
-    font-size: 26px;
-    font-weight: 700;
-    line-height: 1.1;
-}}
-.guest-metric-card .sub {{
-    font-size: 12px;
-    opacity: 0.75;
-    margin-top: 6px;
-}}
-</style>
-
-<div class="guest-metric-grid">
-  <div class="guest-metric-card">
-    <div class="label">Mensajes validados manualmente</div>
-    <div class="value">{total:,}</div>
-  </div>
-  <div class="guest-metric-card">
-    <div class="label">Mensajes clasificados como odio</div>
-    <div class="value">{n_odio:,}</div>
-    <div class="sub">{_pct(n_odio)} del total</div>
-  </div>
-  <div class="guest-metric-card">
-    <div class="label">Mensajes no odio</div>
-    <div class="value">{n_no_odio:,}</div>
-    <div class="sub">{_pct(n_no_odio)} del total</div>
-  </div>
-  <div class="guest-metric-card">
-    <div class="label">Mensajes dudosos</div>
-    <div class="value">{n_dudoso:,}</div>
-    <div class="sub">{_pct(n_dudoso)} del total</div>
-  </div>
-  <div class="guest-metric-card">
-    <div class="label">Plataformas analizadas</div>
-    <div class="value">{plataformas_str}</div>
-  </div>
-  <div class="guest-metric-card">
-    <div class="label">Categorías monitorizadas</div>
-    <div class="value">{n_categorias}</div>
-    <div class="sub">categorías de odio</div>
-  </div>
-</div>
-""", unsafe_allow_html=True)
-
-    st.markdown("---")
-
-    # A) Distribución del etiquetado humano
-    st.markdown("### Distribución del etiquetado humano")
-    odio_counts = (
-        df["y_odio_final"].dropna().value_counts().rename_axis("Etiqueta")
-        .reset_index(name="Mensajes")
-    )
-    fig_dist = px.pie(
-        odio_counts,
-        names="Etiqueta",
-        values="Mensajes",
-        color="Etiqueta",
-        color_discrete_map=SEMANTIC_COLORS,
-        hole=0.4,
-    )
-    fig_dist.update_traces(textinfo="label+percent")
-    fig_dist.update_layout(height=380, showlegend=True)
-    st.plotly_chart(fig_dist, use_container_width=True, theme=None)
-
-    st.markdown("---")
-
-    # B) Categorías detectadas en los mensajes de odio
-    st.markdown("### Categorías detectadas en los mensajes de odio")
-    df_odio = df[df["y_odio_bin"] == 1].copy()
-    if df_odio.empty or df_odio["y_categoria_final"].dropna().empty:
-        st.info("Aún no hay categorías de odio registradas en los mensajes validados.")
-    else:
-        cat_counts = (
-            df_odio["y_categoria_final"].dropna().value_counts()
-            .rename_axis("categoria").reset_index(name="Mensajes")
+    with st.expander("Cómo se validan los mensajes"):
+        st.write(
+            "Cada mensaje lo revisa una persona del equipo con un protocolo común: decide si es odio, no odio o dudoso y, "
+            "si es odio, su categoría e intensidad. Los casos dudosos se discuten antes de cerrarse. Los datos no incluyen textos ni cuentas."
         )
-        cat_counts["Categoría"] = cat_counts["categoria"].map(
-            lambda x: CATEGORIAS_LABELS.get(x, x)
-        )
-        cat_counts = cat_counts.sort_values("Mensajes", ascending=True)
-        fig_cat = px.bar(
-            cat_counts,
-            x="Mensajes",
-            y="Categoría",
-            orientation="h",
-            color="Categoría",
-            color_discrete_map=CAT_COLOR_MAP,
-            text_auto=True,
-        )
-        fig_cat.update_layout(
-            height=420, showlegend=False, yaxis=dict(autorange="reversed"),
-            xaxis_title="Mensajes", yaxis_title="",
-        )
-        _apply_horizontal_bar_labels(fig_cat)
-        st.plotly_chart(fig_cat, use_container_width=True, theme=None)
-
-    st.markdown("---")
-
-    # C) Nivel de intensidad de los mensajes de odio
-    st.markdown("### Nivel de intensidad de los mensajes de odio")
-    if df_odio.empty or df_odio["y_intensidad_final"].dropna().empty:
-        st.info("Aún no hay datos de intensidad para los mensajes de odio validados.")
-    else:
-        int_series = pd.to_numeric(
-            df_odio["y_intensidad_final"], errors="coerce"
-        ).dropna().astype(int)
-        int_counts = (
-            int_series.value_counts().sort_index()
-            .rename_axis("nivel").reset_index(name="Mensajes")
-        )
-        int_counts["Intensidad"] = int_counts["nivel"].map(
-            _INTENSIDAD_LABELS_GUEST
-        ).fillna(int_counts["nivel"].astype(str))
-        fig_int = px.bar(
-            int_counts,
-            x="Intensidad",
-            y="Mensajes",
-            color="Intensidad",
-            color_discrete_map={
-                _INTENSIDAD_LABELS_GUEST[1]: "#F39C12",
-                _INTENSIDAD_LABELS_GUEST[2]: "#E67E22",
-                _INTENSIDAD_LABELS_GUEST[3]: "#E74C3C",
-            },
-            text_auto=True,
-        )
-        fig_int.update_layout(height=360, showlegend=False, xaxis_title="", yaxis_title="Mensajes")
-        st.plotly_chart(fig_int, use_container_width=True, theme=None)
-
-        # D) Intensidad por categoría de odio
-        st.markdown("### Intensidad por categoría de odio")
-        df_cat_int = df_odio.dropna(subset=["y_categoria_final", "y_intensidad_final"]).copy()
-        if df_cat_int.empty:
-            st.info("No hay suficiente información para cruzar categoría e intensidad.")
-        else:
-            df_cat_int["y_intensidad_final"] = pd.to_numeric(
-                df_cat_int["y_intensidad_final"], errors="coerce"
-            )
-            df_cat_int = df_cat_int.dropna(subset=["y_intensidad_final"])
-            df_cat_int["Categoría"] = df_cat_int["y_categoria_final"].map(
-                lambda x: CATEGORIAS_LABELS.get(x, x)
-            )
-            df_cat_int["Intensidad"] = (
-                df_cat_int["y_intensidad_final"].astype(int)
-                .map(_INTENSIDAD_LABELS_GUEST)
-            )
-            agg = (
-                df_cat_int.groupby(["Categoría", "Intensidad"])
-                .size()
-                .reset_index(name="Mensajes")
-            )
-            fig_int_cat = px.bar(
-                agg,
-                x="Categoría",
-                y="Mensajes",
-                color="Intensidad",
-                barmode="stack",
-                color_discrete_map={
-                    _INTENSIDAD_LABELS_GUEST[1]: "#F39C12",
-                    _INTENSIDAD_LABELS_GUEST[2]: "#E67E22",
-                    _INTENSIDAD_LABELS_GUEST[3]: "#E74C3C",
-                },
-            )
-            fig_int_cat.update_layout(
-                height=420, xaxis_tickangle=-25, xaxis_title="", yaxis_title="Mensajes",
-            )
-            st.plotly_chart(fig_int_cat, use_container_width=True, theme=None)
-            st.caption(
-                "No todos los mensajes tienen la misma gravedad: la intensidad permite "
-                "diferenciar tonos leves de incitaciones hostiles."
-            )
-
-    st.markdown("---")
-
-    # E) Mensajes validados por plataforma
-    st.markdown("### Mensajes validados por plataforma")
-    plat_counts = (
-        df["platform_label"].dropna().value_counts()
-        .rename_axis("Plataforma").reset_index(name="Mensajes")
-    )
-    if plat_counts.empty:
-        st.info("Sin datos de plataforma en los mensajes validados.")
-    else:
-        fig_plat = px.bar(
-            plat_counts,
-            x="Plataforma",
-            y="Mensajes",
-            color="Plataforma",
-            color_discrete_map=PLATFORM_COLORS,
-            text_auto=True,
-        )
-        fig_plat.update_layout(height=340, showlegend=False, xaxis_title="", yaxis_title="Mensajes")
-        st.plotly_chart(fig_plat, use_container_width=True, theme=None)
-
-    # F) Porcentaje de mensajes de odio por plataforma
-    st.markdown("### Porcentaje de mensajes de odio por plataforma")
-    if plat_counts.empty:
-        st.info("Sin datos de plataforma para calcular el porcentaje de odio.")
-    else:
-        plat_pct = (
-            df.dropna(subset=["platform_label"])
-            .groupby("platform_label")["y_odio_bin"].mean()
-            .mul(100).round(1)
-            .reset_index()
-            .rename(columns={"platform_label": "Plataforma", "y_odio_bin": "% Odio"})
-        )
-        fig_pct = px.bar(
-            plat_pct,
-            x="Plataforma",
-            y="% Odio",
-            color="Plataforma",
-            color_discrete_map=PLATFORM_COLORS,
-            text="% Odio",
-        )
-        fig_pct.update_traces(texttemplate="%{text:.1f}%", textposition="outside")
-        fig_pct.update_layout(
-            height=340, showlegend=False, xaxis_title="",
-            yaxis_title="% mensajes de odio",
-            yaxis_range=[0, max(100, float(plat_pct["% Odio"].max()) * 1.1) if not plat_pct.empty else 100],
-        )
-        st.plotly_chart(fig_pct, use_container_width=True, theme=None)
+    nota_fuente("Fuente: ReTo · Fundación CIEDES. Dataset validado por el equipo del proyecto.")
 
 
 def render_gold_dataset_router() -> None:
