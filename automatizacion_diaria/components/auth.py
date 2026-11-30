@@ -176,7 +176,7 @@ def _render_login():
     _, col_login, _ = st.columns([1, 1, 1])
     with col_login:
         with st.form("login_form"):
-            username = st.text_input("Usuario", placeholder="Ingresá tu usuario")
+            username = st.text_input("Usuario", type="password", placeholder="Introduce tu usuario")
             password = st.text_input(
                 "Contraseña", type="password", placeholder="Ingresá tu contraseña"
             )

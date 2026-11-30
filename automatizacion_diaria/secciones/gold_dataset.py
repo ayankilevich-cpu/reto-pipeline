@@ -22,6 +22,7 @@ from components.constants import (
 from components.ui import _render_section_header, _apply_horizontal_bar_labels, _is_viewer
 from components.exports import render_section_exports
 from components.db_helpers import load_gold_full
+from components.anonimizacion import tabla_publica
 
 
 def render_gold_dataset():
@@ -30,7 +31,7 @@ def render_gold_dataset():
         "Dataset Gold",
         "Evaluación del etiquetado: muestras validadas manualmente frente al LLM y métricas de concordancia.",
     )
-    df = load_gold_full()
+    df = tabla_publica(load_gold_full())
 
     if df.empty:
         st.warning("No hay datos en el gold dataset.")
@@ -589,7 +590,7 @@ def render_dataset_validado_guest() -> None:
         "trazabilidad y mayor rigor metodológico."
     )
 
-    df = load_gold_full()
+    df = tabla_publica(load_gold_full())
     if df.empty:
         st.info("Todavía no hay mensajes validados disponibles para mostrar.")
         return
