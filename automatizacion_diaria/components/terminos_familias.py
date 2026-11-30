@@ -18,13 +18,18 @@ FAMILIAS = {
 TERMINO_FAMILIA = {
     "basura": "deshumanizacion", "gentuza": "deshumanizacion", "escoria": "deshumanizacion",
     "perro": "deshumanizacion", "parasito": "deshumanizacion",
+    "chusma": "deshumanizacion", "cancer": "deshumanizacion",
     "mierda": "insultos", "puta": "insultos", "culo": "insultos", "maricon": "insultos",
-    "sinverguenza": "insultos",
+    "sinverguenza": "insultos", "pinche": "insultos", "ridiculo": "insultos", "inutil": "insultos",
+    "tonto": "insultos", "miserable": "insultos", "huevos": "insultos", "subnormal": "insultos",
+    "payaso": "insultos", "vago": "insultos",
     "facha": "politicas", "trump": "politicas", "vox": "politicas", "izquierda": "politicas",
-    "fascistas": "politicas",
+    "fascistas": "politicas", "zurdos": "politicas", "derecha": "politicas",
+    "zapatero": "politicas", "israel": "politicas", "feminazi": "politicas",
     "criminal": "criminalizacion", "delincuentes": "criminalizacion", "terroristas": "criminalizacion",
-    "asesinos": "criminalizacion", "guerra": "criminalizacion",
-    "verguenza": "otros", "vago": "otros",
+    "asesinos": "criminalizacion", "guerra": "criminalizacion", "ladron": "criminalizacion",
+    "corrupcion": "criminalizacion", "carcel": "criminalizacion", "ilegal": "criminalizacion",
+    "verguenza": "otros",
 }
 
 VARIANTES = {
@@ -54,10 +59,10 @@ VARIANTES = {
 
 ETIQUETA_MOSTRAR = {
     "cancer": "cáncer", "carcel": "cárcel", "corrupcion": "corrupción",
-    "inutil": "inútil", "inutiles": "inútiles", "ladron": "ladrón",
+    "inutil": "inútil", "inutiles": "inútiles", "israel": "Israel", "ladron": "ladrón",
     "maricon": "maricón", "parasito": "parásito", "parasitos": "parásitos",
     "ridiculo": "ridículo", "sinverguenza": "sinvergüenza", "sinverguenzas": "sinvergüenzas",
-    "verguenza": "vergüenza", "verguenza de": "vergüenza de",
+    "verguenza": "vergüenza", "verguenza de": "vergüenza de", "zapatero": "Zapatero",
 }
 
 
