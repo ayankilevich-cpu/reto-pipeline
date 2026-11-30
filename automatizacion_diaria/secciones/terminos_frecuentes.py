@@ -21,7 +21,7 @@ if str(_HERE) not in sys.path:
 
 from components.anonimizacion import MENCION_MASCARA
 from components.chart_style import (
-    INK, MUTED, NAVY, SUBTLE, encabezado_grafico, fmt_int, fmt_pct, kpi_tarjetas, nota_fuente,
+    INK, MUTED, NAVY, SUBTLE, encabezado_grafico, fmt_int, fmt_pct, fmt_proporcion, kpi_tarjetas, nota_fuente,
 )
 from components.constants import CATEGORIAS_LABELS, _expand_platforms, platform_label
 from components.db_helpers import _pooled_conn, _public_medio_label, load_filter_options
@@ -374,15 +374,6 @@ def _fig_ranking(top: list[tuple[str, int]]) -> go.Figure:
 
 
 def _titulo_mapa(familia: str, cuota: float) -> str:
-    if 30 <= cuota <= 36:
-        proporcion = "un tercio"
-    elif 23 <= cuota <= 27:
-        proporcion = "una cuarta parte"
-    elif 47 <= cuota <= 53:
-        proporcion = "la mitad"
-    else:
-        proporcion = fmt_pct(cuota)
-
     titulares = {
         "deshumanizacion": "La deshumanización es el lenguaje de odio más frecuente",
         "insultos": "Los insultos y las vulgaridades son el lenguaje de odio más frecuente",
@@ -391,7 +382,7 @@ def _titulo_mapa(familia: str, cuota: float) -> str:
         "otros": "«Otros» es la familia con más menciones",
     }
     titular = titulares.get(familia, f"«{FAMILIAS[familia][0]}» es la familia con más menciones")
-    return f"{titular}: {proporcion} de las menciones"
+    return f"{titular}: {fmt_proporcion(cuota)} de las menciones"
 
 
 def _detalle_terminos(top, total, variantes) -> pd.DataFrame:
