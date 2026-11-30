@@ -7,6 +7,7 @@ import re
 import sys
 import unicodedata
 from collections import Counter, deque
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
@@ -42,6 +43,24 @@ except ImportError:
             break
 
 
+def filtros_terminos(
+    *,
+    plataformas: Iterable[str] = (),
+    medios: Iterable[str] = (),
+    categorias: Iterable[str] = (),
+    solo_candidatos: bool = True,
+    ultimas_horas: int | None = None,
+) -> dict:
+    """Construye los argumentos de caché de la sección y del precalentado."""
+    return dict(
+        platforms=tuple(plataformas) or None,
+        medios=tuple(medios) or None,
+        categorias=tuple(categorias) or None,
+        solo_candidatos=solo_candidatos,
+        ultimas_horas=ultimas_horas,
+    )
+
+
 @st.cache_data(ttl=86400, max_entries=64)
 def load_terminos(
     platforms: Optional[Tuple] = None,
@@ -50,6 +69,7 @@ def load_terminos(
     solo_candidatos: bool = True,
     ultimas_horas: Optional[int] = None,
 ) -> pd.DataFrame:
+    """Devuelve las combinaciones de matched_terms y su frecuencia en la columna n."""
     platforms = _expand_platforms(list(platforms) if platforms else None)
     medios = list(medios) if medios else None
     categorias = list(categorias) if categorias else None
@@ -81,7 +101,12 @@ def load_terminos(
 
     with _pooled_conn() as conn:
         df = pd.read_sql(
-            f"SELECT pm.matched_terms FROM processed.mensajes pm {join_clause} WHERE {where}",
+            f"""
+            SELECT pm.matched_terms, COUNT(*) AS n
+            FROM processed.mensajes pm {join_clause}
+            WHERE {where}
+            GROUP BY pm.matched_terms
+            """,
             conn, params=params,
         )
     return df
@@ -176,6 +201,15 @@ def _filter_counter_terminos_neutros(counter: Counter, exclude: frozenset) -> Co
     return out
 
 
+def _contar_terminos(df: pd.DataFrame) -> Counter[str]:
+    counter: Counter[str] = Counter()
+    for terms_raw, n in df.itertuples(index=False, name=None):
+        # Cada aparición cuenta, también cuando se repite dentro de la combinación.
+        for term in _parse_and_normalize_matched_terms(terms_raw):
+            counter[term] += n
+    return counter
+
+
 @st.cache_data(ttl=86400, max_entries=64)
 def compute_terminos_counter(
     platforms: Optional[Tuple] = None,
@@ -194,11 +228,7 @@ def compute_terminos_counter(
         ultimas_horas=ultimas_horas,
     )
 
-    all_terms: List[str] = []
-    for terms_raw in df["matched_terms"]:
-        all_terms.extend(_parse_and_normalize_matched_terms(terms_raw))
-
-    counter = Counter(all_terms)
+    counter = _contar_terminos(df)
     n_tokens_antes = len(counter)
 
     exclude = load_terminos_exclusion_set() if filtro_neutros else frozenset()
@@ -502,10 +532,10 @@ def render_terminos():
     alcance = _alcance(sel_platforms, sel_medios, sel_cats, periodo, solo_candidatos, filtro_neutros)
     st.markdown(f'<p style="font-size:13px;color:{MUTED}">{html.escape(alcance)}</p>', unsafe_allow_html=True)
 
-    filtros = dict(
-        platforms=tuple(sel_platforms) or None,
-        medios=tuple(medio for nombre in sel_medios for medio in medios_por_nombre[nombre]) or None,
-        categorias=tuple(sel_cats) or None,
+    filtros = filtros_terminos(
+        plataformas=sel_platforms,
+        medios=(medio for nombre in sel_medios for medio in medios_por_nombre[nombre]),
+        categorias=sel_cats,
         solo_candidatos=solo_candidatos,
         ultimas_horas=_PERIODO_OPTIONS[periodo],
     )
