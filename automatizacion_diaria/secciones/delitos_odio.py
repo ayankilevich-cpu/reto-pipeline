@@ -12,6 +12,7 @@ Las dos fuentes miden cosas distintas y nunca se suman.
 from __future__ import annotations
 
 import sys
+from html import escape
 from pathlib import Path
 import pandas as pd
 import plotly.express as px
@@ -22,16 +23,24 @@ _HERE = Path(__file__).resolve().parent.parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-from components.constants import COLORS, DELITOS_COLORS
+from components.chart_style import (
+    INK, MUTED, NAVY, encabezado_grafico, fmt_int, fmt_pct, fmt_proporcion, kpi_tarjetas, nota_fuente,
+)
 from components.db_helpers import _pooled_conn
-from components.ui import _apply_horizontal_bar_labels, _render_section_header
-from components.exports import render_section_exports
+from components.ui import _render_section_header
+from components.exports import render_descargas_menu
 
 
 # ── Constantes de la sección ─────────────────────────────────────────────
 DELITOS_YEAR_MIN = 2018  # la serie de Interior empieza en 2018; Fiscalía 2017 queda en BD
 
-FUENTE_TODAS = "Todas las fuentes"
+# Retirar los cortes al validar y aplicar la migración de Interior.
+INTERIOR_MOTIVOS_DESDE = 2020
+INTERIOR_SEXO_MOTIVOS_DESDE = 2021
+_NOTA_REVISION = "Los datos por motivo de 2018 y 2019 están en revisión."
+_AZUL_ACERO = "#8AA4BF"
+
+FUENTE_TODAS = "Ambas"
 FUENTE_INTERIOR = "Ministerio del Interior"
 FUENTE_FISCALIA = "Fiscalía General del Estado"
 FUENTES = [FUENTE_TODAS, FUENTE_INTERIOR, FUENTE_FISCALIA]
@@ -83,28 +92,27 @@ TIPOS_FISCALIA = {
     "sentence": "Sentencias",
 }
 TIPOS_CORTOS = {
-    "investigation": "Diligencias",
-    "complaint": "Denuncias",
-    "indictment": "Acusaciones",
-    "sentence": "Sentencias",
+    TIPOS_FISCALIA["investigation"]: "Diligencias",
+    TIPOS_FISCALIA["complaint"]: "Denuncias",
+    TIPOS_FISCALIA["indictment"]: "Acusaciones",
+    TIPOS_FISCALIA["sentence"]: "Sentencias",
 }
 TIPOS_COLORS = {
-    "Diligencias de investigación": "#1F4E79",
-    "Denuncias y querellas": "#F39C12",
-    "Escritos de acusación": "#8E44AD",
-    "Sentencias": "#27AE60",
+    "Diligencias de investigación": NAVY,
+    "Denuncias y querellas": "#C2793A",
+    "Escritos de acusación": "#4F6D8C",
+    "Sentencias": _AZUL_ACERO,
 }
 
 AGE_LABELS = {
     "MENORES": "Menores de edad",
-    "18_25": "18-25 años",
-    "26_40": "26-40 años",
-    "41_50": "41-50 años",
-    "51_65": "51-65 años",
-    "65_MAS": "+65 años",
+    "18_25": "18–25 años",
+    "26_40": "26–40 años",
+    "41_50": "41–50 años",
+    "51_65": "51–65 años",
+    "65_MAS": "Más de 65 años",
     "DESCONOCIDA": "Desconocida",
 }
-AGE_ORDER = ["MENORES", "18_25", "26_40", "41_50", "51_65", "65_MAS", "DESCONOCIDA"]
 
 
 def _motivo_interior(code: str) -> str:
@@ -113,16 +121,6 @@ def _motivo_interior(code: str) -> str:
 
 def _age_label(code: str) -> str:
     return AGE_LABELS.get(code, code)
-
-
-def _fmt_int(v) -> str:
-    return f"{int(v):,}"
-
-
-def _fmt_var(cur, prev) -> str | None:
-    if cur is None or prev is None or prev == 0:
-        return None
-    return f"{(cur - prev) / prev * 100:+.1f}%"
 
 
 # ── Carga de datos ───────────────────────────────────────────────────────
@@ -203,55 +201,6 @@ def load_fiscalia_articles() -> pd.DataFrame:
     return df
 
 
-# ── Helpers de presentación ──────────────────────────────────────────────
-_KPI_CSS = """
-<style>
-.metric-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-    gap: 16px;
-    margin-bottom: 18px;
-}
-.metric-card {
-    background-color: #1B3A6B;
-    border-radius: 12px;
-    padding: 20px;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-    color: white;
-    text-align: center;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-}
-.metric-card.fiscalia { background-color: #3E2A5C; }
-.metric-card .label {
-    font-size: 13px;
-    font-weight: 400;
-    opacity: 0.85;
-    margin-bottom: 8px;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-}
-.metric-card .value { font-size: 28px; font-weight: 700; line-height: 1; }
-.metric-card .sub { font-size: 12px; opacity: 0.75; margin-top: 6px; }
-.metric-row-title { font-weight: 600; margin: 6px 0 8px 0; }
-</style>
-"""
-
-
-def _render_kpi_row(title: str, cards: list[dict], css_class: str = "") -> None:
-    html = [f'<div class="metric-row-title">{title}</div><div class="metric-grid">']
-    for c in cards:
-        sub = f'<div class="sub">{c["sub"]}</div>' if c.get("sub") else ""
-        html.append(
-            f'<div class="metric-card {css_class}"><div class="label">{c["label"]}</div>'
-            f'<div class="value">{c["value"]}</div>{sub}</div>'
-        )
-    html.append("</div>")
-    st.markdown("".join(html), unsafe_allow_html=True)
-
-
 def _fiscalia_totales(df_fisc: pd.DataFrame) -> pd.DataFrame:
     """Fila TOTAL oficial por año y tipo (solo años con dato publicado)."""
     return df_fisc[df_fisc["motive_code"] == "TOTAL"][["source_type", "tipo", "year", "value"]]
@@ -270,401 +219,492 @@ def _fiscalia_motivos_filtrados(df_fisc: pd.DataFrame, selected_motives: list[st
     return df[es_grupo | df["motivo"].isin(sel)]
 
 
-# ── Render ───────────────────────────────────────────────────────────────
-def render_delitos():
-    """Sección de datos oficiales de delitos de odio en España."""
-    df_totals = load_crime_totals()
-    df_solved = load_crime_solved()
-    df_age = load_authors_age()
-    df_sex = load_investigations_sex()
-    df_fisc = load_fiscalia_motives()
-    df_fisc_art = load_fiscalia_articles()
+def _variacion(actual, anterior, year):
+    if actual is None or anterior is None or not anterior:
+        return "", MUTED
+    cambio = (actual - anterior) / anterior * 100
+    if not cambio:
+        return f"Sin variación respecto a {year - 1}", MUTED
+    flecha, color = ("▲", "#A32D2D") if cambio > 0 else ("▼", "#2F855A")
+    return f"{flecha} {fmt_pct(abs(cambio))} respecto a {year - 1}", color
 
-    df_fisc = df_fisc[df_fisc["year"] >= DELITOS_YEAR_MIN]
-    df_fisc_art = df_fisc_art[df_fisc_art["year"] >= DELITOS_YEAR_MIN]
-    df_fisc_tot = _fiscalia_totales(df_fisc)
 
-    years_int = sorted(int(y) for y in df_totals["year"].unique())
-    years_fisc = sorted(int(y) for y in df_fisc_tot["year"].unique())
-
-    def _rango(ys):
-        return f"{min(ys)}-{max(ys)}" if ys else "sin datos"
-
-    _render_section_header(
-        "Delitos de odio — Datos oficiales",
-        "España: series publicadas por el Ministerio del Interior y la Fiscalía General del Estado.",
-    )
-    st.caption(
-        f"Fuente: Ministerio del Interior ({_rango(years_int)}) y Fiscalía General del Estado "
-        f"({_rango(years_fisc)}). Las dos fuentes miden cosas distintas y no se suman."
+def _rotulo(texto):
+    st.markdown(
+        f"<p style='font-size:13px;font-weight:700;color:{NAVY};letter-spacing:0.06em;margin:12px 0 0'>{texto}</p>",
+        unsafe_allow_html=True,
     )
 
-    # ── Filtros ──
-    st.markdown("### Filtros")
-    fuente = st.radio("Fuente", FUENTES, horizontal=True, key="delitos_fuente")
-    fk = _FUENTE_KEY[fuente]
-    show_int = fuente in (FUENTE_TODAS, FUENTE_INTERIOR)
-    show_fisc = fuente in (FUENTE_TODAS, FUENTE_FISCALIA)
 
-    motivos_int = sorted(set(df_totals["motivo"]))
-    motivos_fisc = sorted(set(MOTIVO_COMUN_FISCALIA.values()))
-    if fuente == FUENTE_INTERIOR:
-        years, all_motives = years_int, motivos_int
-    elif fuente == FUENTE_FISCALIA:
-        years, all_motives = years_fisc, motivos_fisc
+def _grafico(fig, titulo, *, mostrar=True):
+    fig.update_layout(separators=",.", font_color=INK)
+    if mostrar:
+        st.plotly_chart(fig, use_container_width=True, theme=None)
+    return {"title": titulo, "fig": fig, "kind": "plotly"}
+
+
+def _barras(pares, titulo):
+    """Dibuja barras HTML y devuelve su equivalente para el PDF."""
+    pares = [(str(label), int(n)) for label, n in pares]
+    maximo = max(n for _, n in pares) or 1
+    colores = [NAVY] + [_AZUL_ACERO] * (len(pares) - 1)
+    filas = []
+    for (nombre, n), color in zip(pares, colores):
+        filas.append(
+            f"<div style='margin:5px 0;color:{INK};font-size:13px'>{escape(nombre)}"
+            f"<div style='display:flex;align-items:center;gap:7px'><div style='height:8px;width:{88 * n / maximo}%;"
+            f"background:{color};border-radius:4px'></div><strong>{fmt_int(n)}</strong></div></div>"
+        )
+    st.markdown("".join(filas), unsafe_allow_html=True)
+    fig = go.Figure(go.Bar(
+        y=[nombre for nombre, _ in pares], x=[n for _, n in pares], orientation="h",
+        marker_color=colores, text=[fmt_int(n) for _, n in pares], textposition="outside",
+        cliponaxis=False, hovertemplate="%{y} · %{text}<extra></extra>",
+    ))
+    fig.update_layout(height=max(220, 30 * len(pares) + 55), margin=dict(t=18, r=38, b=20, l=18),
+                      xaxis=dict(visible=False), yaxis=dict(type="category", autorange="reversed", automargin=True))
+    return _grafico(fig, titulo, mostrar=False)
+
+
+def _serie_interior(df, columna, motivos, datos_verificados):
+    datos = df[df["motivo"].isin(motivos)].groupby("year")[columna].sum()
+    anteriores = datos.index < INTERIOR_MOTIVOS_DESDE
+    if set(motivos).issuperset(df["motivo"].unique()):
+        for year, total in datos_verificados.items():
+            if year in datos.index and year < INTERIOR_MOTIVOS_DESDE:
+                datos.loc[year] = total
+        return datos
+    return datos.loc[~anteriores]
+
+
+def _interior_evolucion(serie):
+    inicio, fin = int(serie.index[0]), int(serie.index[-1])
+    ultimo = serie.iloc[-1]
+    if len(serie) == 1:
+        titulo = f"Interior registró {fmt_int(ultimo)} delitos de odio en {fin}"
+    elif ultimo == serie.max():
+        titulo = f"{fin} marca el máximo de la serie: {fmt_int(ultimo)} delitos de odio conocidos"
     else:
-        years = sorted(set(years_int) | set(years_fisc))
-        all_motives = sorted(set(motivos_int) | set(motivos_fisc))
-
-    key_years, key_motives = f"delitos_years_{fk}", f"delitos_motives_{fk}"
-    col_btn1, col_btn2 = st.columns(2)
-    with col_btn1:
-        if st.button("Todos los años", key=f"btn_all_years_{fk}"):
-            st.session_state[key_years] = years
-    with col_btn2:
-        if st.button("Todos los motivos", key=f"btn_all_motives_{fk}"):
-            st.session_state[key_motives] = all_motives
-
-    col_f1, col_f2 = st.columns(2)
-    with col_f1:
-        selected_years = st.multiselect(
-            "Años", years, default=years, key=key_years, placeholder="Seleccionar…",
+        titulo = f"Los delitos de odio conocidos pasan de {fmt_int(serie.iloc[0])} en {inicio} a {fmt_int(ultimo)} en {fin}"
+    with st.container(border=True):
+        encabezado_grafico(titulo, "Hechos conocidos por año para los motivos seleccionados.")
+        fig = go.Figure(go.Bar(
+            x=serie.index.astype(str).tolist(), y=serie.tolist(),
+            marker_color=[_AZUL_ACERO] * (len(serie) - 1) + [NAVY],
+            text=[fmt_int(v) for v in serie], textposition="outside", cliponaxis=False,
+            hovertemplate="%{x} · %{text} delitos<extra></extra>",
+        ))
+        fig.update_layout(
+            height=290, margin=dict(t=16, r=18, b=28, l=20),
+            xaxis=dict(type="category"), yaxis=dict(range=[0, max(1, serie.max()) * 1.17], tickformat=",.0f"),
         )
-    with col_f2:
-        selected_motives = st.multiselect(
-            "Motivos de odio", all_motives, default=all_motives, key=key_motives,
-            placeholder="Seleccionar…",
-        )
+        return _grafico(fig, titulo)
 
-    if not selected_years or not selected_motives:
-        st.warning("Selecciona al menos un año y un motivo.")
+
+def _motivos_esclarecimiento(motivos):
+    cabecera = "Motivos y esclarecimiento"
+    if motivos.empty:
+        encabezado_grafico(cabecera, "No hay datos por motivo para el último año seleccionado.")
+        return None
+
+    nombre, primero = next(iter(motivos.iterrows()))
+    cabecera = f"{nombre} concentra {fmt_proporcion(primero['crimes_total']/motivos['crimes_total'].sum()*100)} de los delitos"
+    elegibles = motivos.loc[motivos["crimes_total"].ge(50)].dropna(subset=["tasa"])
+    if not elegibles.empty:
+        cabecera += f"; {elegibles['tasa'].idxmin()} es el motivo que menos se esclarece"
+    encabezado_grafico(cabecera, "Hechos conocidos y porcentaje esclarecido en el último año seleccionado.")
+
+    filas = [
+        "<tr><th scope='col'>Motivo</th><th scope='col'>Delitos</th>"
+        "<th scope='col'>Esclarecidos</th></tr>"
+    ]
+    fig = go.Figure()
+    colores = []
+    for i, (label, row) in enumerate(motivos.iterrows()):
+        color = NAVY if i == 0 else _AZUL_ACERO
+        colores.append(color)
+        tasa = row["tasa"]
+        porcentaje = "—" if pd.isna(tasa) else fmt_pct(tasa, 0)
+        mini = "" if pd.isna(tasa) else (
+            f"<span style='display:inline-block;width:40px;background:#CFE3D6;border-radius:3px;margin-right:5px'>"
+            f"<span style='display:block;width:{tasa}%;height:6px;background:#2F855A;border-radius:3px'></span></span>"
+        )
+        filas.append(
+            f"<tr><th scope='row' style='font-weight:500;text-align:left'>{escape(label)}"
+            f"<div style='width:{100 * row['crimes_total'] / primero['crimes_total']}%;background:{color};height:5px;"
+            f"border-radius:3px;margin-top:4px'></div></th>"
+            f"<td style='text-align:right'>{fmt_int(row['crimes_total'])}</td>"
+            f"<td style='text-align:right;white-space:nowrap'>{mini}{porcentaje}</td></tr>"
+        )
+    st.markdown("<table style='width:100%;font-size:13px'>" + "".join(filas) + "</table>", unsafe_allow_html=True)
+    fig.add_bar(
+        x=motivos["crimes_total"].tolist(), y=motivos.index.tolist(), orientation="h", marker_color=colores,
+        text=[f"{fmt_int(n)} · {fmt_pct(tasa, 0) if pd.notna(tasa) else '—'} esclarecidos"
+              for n, tasa in zip(motivos["crimes_total"], motivos["tasa"])],
+        textposition="outside", cliponaxis=False, hovertemplate="%{y} · %{text}<extra></extra>",
+    )
+    fig.update_layout(height=max(280, len(motivos) * 32 + 50), margin=dict(l=20, r=110, t=18, b=20),
+                      yaxis=dict(type="category", autorange="reversed", automargin=True),
+                      xaxis=dict(visible=False, range=[0, primero["crimes_total"] * 1.3]))
+    return _grafico(fig, cabecera, mostrar=False)
+
+
+def _edad_autores(edades, edad_desconocida, menores, pct_mujeres):
+    if edades.empty or not edades.sum():
+        encabezado_grafico("Edad de los autores", "No hay datos de edad para el último año seleccionado.")
+        return None
+    pct = menores / edades.sum() * 100
+    fraccion = fmt_proporcion(pct)
+    cantidad = f"El {fraccion}" if fraccion.endswith("%") else fraccion.capitalize()
+    titulo = f"{cantidad} de los autores tienen menos de 26 años"
+    encabezado_grafico(titulo, "Personas investigadas o detenidas con edad conocida.")
+    figura = _barras(edades.items(), titulo)
+    if edad_desconocida:
+        nota_fuente(f"Hay {fmt_int(edad_desconocida)} personas con edad desconocida.")
+    if pct_mujeres is not None:
+        nota_fuente(f"En los años seleccionados, el {fmt_pct(pct_mujeres)} de las personas investigadas o detenidas con sexo conocido son mujeres.")
+    return figura
+
+
+def _detalle_sexo(sexo, anios):
+    with st.expander("Ver detalle por sexo y motivo"):
+        if any(y < INTERIOR_SEXO_MOTIVOS_DESDE for y in anios):
+            nota_fuente("Los datos por sexo y motivo de 2018 a 2020 están en revisión.")
+        if sexo.empty:
+            st.info("No hay datos por sexo y motivo para esta selección.")
+            return None
+        resumen = sexo.groupby("motivo")[["male", "female"]].sum().sort_values("male", ascending=False)
+        conocidos = resumen["male"] + resumen["female"]
+        resumen["% Mujeres"] = (100 * resumen["female"] / conocidos.where(conocidos.gt(0))).map(
+            lambda x: fmt_pct(x) if pd.notna(x) else "—"
+        )
+        fig = go.Figure()
+        for campo, nombre, color in (("male", "Hombres", NAVY), ("female", "Mujeres", _AZUL_ACERO)):
+            fig.add_bar(x=resumen[campo].tolist(), y=resumen.index.tolist(), name=nombre, orientation="h",
+                        marker_color=color, text=[fmt_int(n) for n in resumen[campo]],
+                        hovertemplate="%{y} · %{fullData.name}: %{text}<extra></extra>")
+        fig.update_layout(barmode="stack", height=max(280, 27 * len(resumen) + 75),
+                          yaxis=dict(type="category", autorange="reversed"),
+                          xaxis=dict(tickformat=",.0f"), legend=dict(orientation="h", y=1.03),
+                          margin=dict(t=44, b=20, l=18, r=18))
+        salida = _grafico(fig, "Investigados o detenidos por sexo y motivo")
+        tabla = resumen.rename(columns={"male": "Hombres", "female": "Mujeres"}).rename_axis("Motivo")
+        st.dataframe(tabla.assign(Hombres=tabla["Hombres"].map(fmt_int), Mujeres=tabla["Mujeres"].map(fmt_int)))
+        return salida
+
+
+def _render_interior(totales, esclarecidos, edades, sexo, anios, motivos):
+    _rotulo("MINISTERIO DEL INTERIOR · HECHOS CONOCIDOS")
+    anios_interior = sorted(set(totales["year"]) & set(anios))
+    if not anios_interior:
+        st.info("El Ministerio del Interior no tiene datos para los años seleccionados.")
+        return pd.DataFrame(), []
+
+    year = anios_interior[-1]
+    seleccion = totales.loc[totales["year"].isin(anios) & totales["motivo"].isin(motivos)
+                            & totales["year"].ge(INTERIOR_MOTIVOS_DESDE)]
+    # Totales de delitos publicados en el informe de 2019 mientras se revisa su reparto por motivo.
+    conteos = _serie_interior(totales, "crimes_total", motivos, {2018: 1476, 2019: 1598})
+    resueltos = _serie_interior(esclarecidos, "crimes_solved", motivos, {})
+    conteos_sel = conteos[conteos.index.isin(anios)]
+    total = conteos.get(year)
+    n_resueltos = resueltos.get(year)
+    texto_var, color_var = _variacion(total, conteos.get(year - 1), year)
+    por_motivo = (
+        seleccion.loc[seleccion["year"].eq(year)].groupby("motivo")["crimes_total"].sum().to_frame()
+        .join(esclarecidos.loc[esclarecidos["year"].eq(year)].groupby("motivo")["crimes_solved"].sum())
+        .sort_values("crimes_total", ascending=False)
+    )
+    por_motivo = por_motivo[por_motivo["crimes_total"].gt(0)]
+    por_motivo["tasa"] = 100 * por_motivo["crimes_solved"] / por_motivo["crimes_total"]
+    top = por_motivo["crimes_total"].head(1)
+    texto_top = f"{fmt_int(top.iloc[0])} delitos, el {fmt_pct(100 * top.iloc[0] / total)}" if not top.empty and total else ""
+
+    edad_year = edades.loc[edades["year"].eq(year)]
+    edad_desconocida = edad_year.loc[edad_year["age_group_code"].eq("DESCONOCIDA"), "n_authors"].sum()
+    edad_conocida = edad_year.loc[edad_year["age_group_code"].ne("DESCONOCIDA")]
+    menores = edad_conocida.loc[edad_conocida["age_group_code"].isin(["MENORES", "18_25"]), "n_authors"].sum()
+    edades_agg = edad_conocida.groupby("grupo_edad")["n_authors"].sum().sort_values(ascending=False)
+    autores = edades_agg.sum()
+    kpi_tarjetas([
+        (f"Delitos de odio en {year}", fmt_int(total), texto_var),
+        (f"Esclarecidos en {year}", fmt_pct(100 * n_resueltos / total) if total and n_resueltos is not None else "—", "de los hechos conocidos"),
+        ("Motivo principal", str(top.index[0]) if not top.empty else "—", texto_top),
+        ("Autores menores de 26 años", fmt_pct(100 * menores / autores) if autores else "—",
+         f"{fmt_int(menores)} de {fmt_int(autores)} en {year}" if autores else ""),
+    ], color_detalle=MUTED, detail_colors=[color_var], wrap_values=True)
+
+    if any(y < INTERIOR_MOTIVOS_DESDE for y in anios_interior):
+        nota_fuente(_NOTA_REVISION)
+        if set(motivos).issuperset(totales["motivo"].unique()):
+            nota_fuente("Para 2018 y 2019 se muestran los totales de delitos publicados por Interior en el informe de 2019.")
+    figuras = []
+    if not conteos_sel.empty:
+        figuras.append(_interior_evolucion(conteos_sel))
+    if "Islamofobia" in seleccion["motivo"].values:
+        nota_fuente("El informe de 2025 publica la Islamofobia por separado y ofrece el dato retrospectivo de 2024.")
+
+    sexo_anios = sexo.loc[sexo["year"].isin(anios)]
+    sexo_anual = sexo_anios.groupby("year")[["male", "female"]].sum()
+    # Totales por sexo de los informes, mientras se revisa el desglose.
+    for y, valores in {2018: (463, 85), 2020: (502, 114)}.items():
+        if y in sexo_anual.index and y < INTERIOR_SEXO_MOTIVOS_DESDE:
+            sexo_anual.loc[y, ["male", "female"]] = valores
+    conocidos = sexo_anual.to_numpy().sum()
+    pct_mujeres = 100 * sexo_anual["female"].sum() / conocidos if conocidos else None
+    izq, der = st.columns(2)
+    with izq, st.container(border=True):
+        figura = _motivos_esclarecimiento(por_motivo)
+        if figura:
+            figuras.append(figura)
+    with der, st.container(border=True):
+        figura = _edad_autores(edades_agg, edad_desconocida, menores, pct_mujeres)
+        if figura:
+            figuras.append(figura)
+    fig_sexo = _detalle_sexo(
+        sexo_anios.loc[sexo_anios["year"].ge(INTERIOR_SEXO_MOTIVOS_DESDE) & sexo_anios["motivo"].isin(motivos)],
+        anios_interior,
+    )
+    if fig_sexo:
+        figuras.append(fig_sexo)
+
+    tabla = seleccion.pivot_table(index="motivo", columns="year", values="crimes_total", aggfunc="sum")
+    tabla["Total"] = tabla.sum(axis=1)
+    return tabla.astype("Int64").sort_values("Total", ascending=False).rename_axis("Motivo"), figuras
+
+
+def _fiscalia_evolucion(totales, anios):
+    serie = totales.loc[totales["source_type"].eq("investigation") & totales["year"].isin(anios)].set_index("year")["value"]
+    titulo = "Evolución de la actividad del Ministerio Fiscal"
+    if not serie.empty:
+        year, ultimo = int(serie.index[-1]), int(serie.iloc[-1])
+        recientes = serie.loc[serie.index >= year - 3]
+        minimo = recientes.min()
+        desde = int(recientes.idxmin())
+        if desde < year and minimo > 0:
+            salto = ultimo / minimo
+            if salto >= 3:
+                cambio = "se triplican" if salto < 3.5 else f"se multiplican por {salto:.1f}".replace(".", ",")
+                titulo = f"Las diligencias de investigación {cambio} desde {desde} (de {fmt_int(minimo)} a {fmt_int(ultimo)})"
+            else:
+                titulo = f"Las diligencias de investigación pasan de {fmt_int(minimo)} en {desde} a {fmt_int(ultimo)} en {year}"
+        else:
+            titulo = f"La Fiscalía registra {fmt_int(ultimo)} diligencias de investigación en {year}"
+
+    encabezado_grafico(titulo, "Actuaciones del Ministerio Fiscal por año. Los huecos son años sin dato publicado.")
+    fig = go.Figure()
+    maximo = 0
+    for code, nombre in TIPOS_FISCALIA.items():
+        datos = totales.loc[totales["source_type"].eq(code)].set_index("year")["value"].reindex(anios)
+        valores = [None if pd.isna(x) else int(x) for x in datos]
+        maximo = max(maximo, max((v for v in valores if v is not None), default=0))
+        texto = [fmt_int(x) if x is not None else "" for x in valores]
+        fig.add_scatter(x=anios, y=valores, mode="lines+markers", name=nombre, connectgaps=False,
+                        line=dict(color=TIPOS_COLORS[nombre]), customdata=texto,
+                        hovertemplate="%{x} · %{fullData.name}: %{customdata}<extra></extra>")
+        if valores[-1] is not None:
+            fig.add_annotation(x=anios[-1], y=valores[-1], text=texto[-1], showarrow=False,
+                               xanchor="left", xshift=6, font=dict(size=12, color=TIPOS_COLORS[nombre]))
+    fig.update_layout(
+        height=320, margin=dict(t=65, r=45, b=25, l=25),
+        xaxis=dict(dtick=1, range=[anios[0] - .35, anios[-1] + .46]),
+        yaxis=dict(tickformat=",.0f", range=[0, max(maximo * 1.10, 1)]),
+        legend=dict(orientation="h", x=0, y=1.05, yanchor="bottom"),
+    )
+    return _grafico(fig, titulo)
+
+
+_ARTICULOS_CORTOS = {
+    "510.1": "Incitación al odio",
+    "510.2": "Lesión de la dignidad / enaltecimiento",
+    "22.4": "Agravante de discriminación",
+    "511-512": "Denegación de prestaciones",
+    "173.1": "Integridad moral",
+    "170.1": "Amenazas a colectivos",
+    "522-525": "Libertad religiosa",
+    "314": "Discriminación laboral",
+    "515.4": "Asociación ilícita",
+    "174": "Tortura",
+}
+
+
+def _fiscalia_articulos(articulos):
+    opciones = [TIPOS_FISCALIA[c] for c in ("investigation", "indictment", "sentence") if TIPOS_FISCALIA[c] in articulos["tipo"].values]
+    if not opciones:
+        encabezado_grafico("Artículos del Código Penal", "No hay datos por artículo para los años seleccionados.")
+        return None
+    tipo = opciones[0]
+    if len(opciones) > 1:
+        tipo = st.segmented_control("Tipo de actuación", opciones, default=tipo, key="delitos_fisc_tipo_art",
+                                   format_func=TIPOS_CORTOS.__getitem__) or tipo
+    serie = articulos.loc[articulos["tipo"].eq(tipo)].groupby("legal_article")["n"].sum().sort_values(ascending=False)
+    pct_510 = serie.reindex(["510.1", "510.2"], fill_value=0).sum() / serie.sum() * 100 if serie.sum() else 0
+    titulo = f"El artículo 510 del Código Penal concentra el {fmt_pct(pct_510, 0)} de las actuaciones"
+    encabezado_grafico(titulo, "Actuaciones por artículo en los años seleccionados.")
+    pares = [
+        ("Otros artículos" if codigo == "OTROS" else f"{codigo} · {_ARTICULOS_CORTOS.get(codigo, 'Otros supuestos')}", n)
+        for codigo, n in serie.items()
+    ]
+    figura = _barras(pares, titulo)
+    if tipo == TIPOS_FISCALIA["sentence"]:
+        nota_fuente("En sentencias, una resolución puede apreciar varios delitos. La suma por artículo puede superar el número de sentencias.")
+    return figura
+
+
+def _barras_motivos_fiscalia(datos, columna, titulo):
+    resumen = datos.groupby([columna, "tipo"], as_index=False)["value"].sum()
+    fig = px.bar(
+        resumen, x="value", y=columna, color="tipo", orientation="h", barmode="group",
+        color_discrete_map=TIPOS_COLORS,
+        labels={"value": "Actuaciones", columna: "Motivo", "tipo": "Actuación"},
+    )
+    fig.update_traces(hovertemplate="%{y} · %{fullData.name}: %{x:,.0f}<extra></extra>")
+    fig.update_layout(height=max(340, 29 * resumen[columna].nunique() + 90), margin=dict(t=65, b=25, r=25),
+                      xaxis=dict(tickformat=",.0f"), yaxis=dict(type="category", categoryorder="total ascending"),
+                      legend=dict(orientation="h", y=1.02))
+    return _grafico(fig, titulo)
+
+
+def _fiscalia_desglose(motivos, religion, anios):
+    with st.expander("Ver motivos de discriminación (Fiscalía)"):
+        if motivos.empty:
+            st.info("La Fiscalía publica motivos desde los datos de 2022. No hay datos de motivos para esta selección.")
+            return []
+        figuras = [_barras_motivos_fiscalia(motivos, "motivo", "Fiscalía · Motivos de discriminación")]
+        notas = ["Un mismo procedimiento puede tener varios motivos. La suma por motivo puede superar el total."]
+        if 2022 in motivos["year"].values:
+            notas.append("En 2022 la Fiscalía publicó algunos motivos agrupados.")
+        anteriores = [str(y) for y in anios if y < 2022]
+        if anteriores:
+            notas.append(f"Sin desglose por motivo en {', '.join(anteriores)}.")
+        nota_fuente(" ".join(notas))
+        if not religion.empty:
+            encabezado_grafico("Detalle de Religión / Creencias", "Desglose publicado desde 2025.")
+            figuras.append(_barras_motivos_fiscalia(religion, "motive_label", "Fiscalía · Detalle de Religión / Creencias"))
+        return figuras
+
+
+def _render_fiscalia(totales, datos, articulos, anios, motivos):
+    _rotulo("FISCALÍA GENERAL DEL ESTADO · ACTIVIDAD DEL MINISTERIO FISCAL")
+    anios_fiscales = sorted(set(totales["year"]) & set(anios))
+    if not anios_fiscales:
+        st.info("La Fiscalía no tiene datos para los años seleccionados.")
+        return pd.DataFrame(), []
+
+    year = anios_fiscales[-1]
+    tarjetas, colores = [], []
+    for code, nombre in TIPOS_FISCALIA.items():
+        serie = totales.loc[totales["source_type"].eq(code)].set_index("year")["value"]
+        actual = serie.get(year)
+        variacion, color = _variacion(actual, serie.get(year - 1), year)
+        tarjetas.append((f"{nombre} en {year}", fmt_int(actual), variacion or ("Sin dato publicado" if actual is None else "")))
+        colores.append(color)
+    kpi_tarjetas(tarjetas, color_detalle=MUTED, detail_colors=colores)
+    nota_fuente("Las tarjetas de la Fiscalía usan los totales oficiales y no dependen del filtro de motivos.")
+
+    izq, der = st.columns(2)
+    with izq, st.container(border=True):
+        figuras = [_fiscalia_evolucion(totales, anios)]
+    with der, st.container(border=True):
+        figura = _fiscalia_articulos(articulos.loc[articulos["year"].isin(anios)])
+        if figura:
+            figuras.append(figura)
+
+    datos = datos.loc[datos["year"].isin(anios)]
+    motivos_fisc = _fiscalia_motivos_filtrados(datos, motivos)
+    religion = datos.loc[datos["motive_code"].str.startswith("DET_")] if "Religión / Creencias" in motivos else datos.iloc[:0]
+    figuras.extend(_fiscalia_desglose(motivos_fisc, religion, anios))
+    tabla = motivos_fisc.pivot_table(index=["tipo", "motivo"], columns="year", values="value", aggfunc="sum")
+    tabla = tabla.rename_axis(index=["Actuación", "Motivo"])
+    if not tabla.empty:
+        tabla["Total"] = tabla.sum(axis=1)
+    return tabla.astype("Int64"), figuras
+
+
+def _tabla_es(tabla):
+    return tabla.apply(lambda col: col.map(lambda valor: fmt_int(valor) if pd.notna(valor) else "—"))
+
+
+def render_delitos():
+    """Presenta las dos series oficiales y mantiene sus recuentos separados."""
+    totales = load_crime_totals()
+    esclarecidos = load_crime_solved()
+    edades = load_authors_age()
+    sexo = load_investigations_sex()
+    fiscalia = load_fiscalia_motives()
+    articulos = load_fiscalia_articles()
+    totales_fisc = _fiscalia_totales(fiscalia)
+    titulo = "Delitos de odio: datos oficiales"
+
+    principal, descargas = st.columns([6, 1])
+    with principal:
+        _render_section_header(titulo, "Series publicadas por el Ministerio del Interior y la Fiscalía General del Estado para toda España.")
+    st.markdown(
+        f"<p style='font-size:14px;color:{MUTED};background:#F6F8FB;border:1px solid #E3E8EF;border-radius:10px;padding:10px 14px'>"
+        "Las dos fuentes miden cosas distintas y no se suman: Interior cuenta los hechos conocidos por las fuerzas de seguridad; "
+        "la Fiscalía, su actividad judicial (diligencias, denuncias, acusaciones y sentencias).</p>",
+        unsafe_allow_html=True,
+    )
+    filtro_fuente, filtro_anios, filtro_motivos = st.columns([4, 2, 2])
+    with filtro_fuente:
+        fuente = st.segmented_control("Fuente", FUENTES, default=FUENTE_TODAS, key="delitos_fuente") or FUENTE_TODAS
+    interior = fuente != FUENTE_FISCALIA
+    fiscal = fuente != FUENTE_INTERIOR
+    fk = _FUENTE_KEY[fuente]
+    disponibles = set()
+    motivos = set()
+    if interior:
+        disponibles.update(totales["year"])
+        motivos.update(totales["motivo"])
+    if fiscal:
+        disponibles.update(totales_fisc["year"])
+        motivos.update(MOTIVO_COMUN_FISCALIA.values())
+    anios = sorted(int(year) for year in disponibles if year >= DELITOS_YEAR_MIN)
+    motivos = sorted(motivos)
+    if not anios:
+        st.info("No hay datos publicados para esta fuente.")
         return
 
-    csv_items: list = []
-    fig_items: list = []
-
-    # ── 1. Indicadores clave ──
-    st.markdown("---")
-    st.markdown("### Indicadores clave")
-    st.markdown(_KPI_CSS, unsafe_allow_html=True)
-
-    df_kpi = df_totals[df_totals["motivo"].isin(selected_motives)]
-    df_totals_f = df_kpi[df_kpi["year"].isin(selected_years)]
-    df_solved_f = df_solved[
-        df_solved["year"].isin(selected_years) & df_solved["motivo"].isin(selected_motives)
-    ]
-
-    if show_int:
-        years_int_sel = [y for y in selected_years if y in years_int]
-        if not years_int_sel:
-            st.info("El Ministerio del Interior no tiene datos para los años seleccionados.")
+    with filtro_anios:
+        if len(anios) > 1:
+            desde, hasta = st.select_slider("Años", anios, value=(anios[0], anios[-1]), key=f"delitos_rango_{fk}")
         else:
-            ky = max(years_int_sel)
-            kp = ky - 1
-            cur_df = df_kpi[df_kpi["year"] == ky]
-            prev_df = df_kpi[df_kpi["year"] == kp]
-            total_cur = int(cur_df["crimes_total"].sum())
-            total_prev = int(prev_df["crimes_total"].sum())
-            nuevos = sorted(set(cur_df["motivo"]) - set(prev_df["motivo"])) if kp in years_int else []
+            desde = hasta = anios[0]
+            st.caption(f"Años: {desde}")
+    seleccion_anios = list(range(desde, hasta + 1))
+    with filtro_motivos:
+        key = f"delitos_motives_{fk}"
+        seleccion = st.session_state.get(key, motivos)
+        resumen = "todos" if set(seleccion) == set(motivos) else f"{len(seleccion)} {'motivo' if len(seleccion) == 1 else 'motivos'}"
+        with st.popover(f"Motivos: {resumen}"):
+            seleccion_motivos = st.multiselect("Motivos", motivos, default=motivos, key=key, label_visibility="collapsed")
+    if not seleccion_motivos:
+        st.warning("Selecciona al menos un motivo.")
+        return
 
-            var_txt = _fmt_var(total_cur, total_prev)
-            var_sub = None
-            if var_txt is None:
-                var_txt = "n/d"
-                var_sub = f"Motivo nuevo en {ky}" if nuevos and total_prev == 0 else "Sin dato del año anterior"
-            elif nuevos:
-                n_nuevos = int(cur_df[cur_df["motivo"].isin(nuevos)]["crimes_total"].sum())
-                lfl = _fmt_var(total_cur - n_nuevos, total_prev)
-                var_sub = f"Incluye motivo nuevo: {', '.join(nuevos)} ({n_nuevos}). Sin él: {lfl}"
-
-            solved = int(df_solved[(df_solved["year"] == ky) & df_solved["motivo"].isin(selected_motives)]["crimes_solved"].sum())
-            solve_rate = f"{solved / total_cur * 100:.1f}%" if total_cur else "n/d"
-            top_motive = (
-                cur_df.groupby("motivo")["crimes_total"].sum().sort_values(ascending=False).index[0]
-                if not cur_df.empty else "N/A"
-            )
-            _render_kpi_row(
-                "Ministerio del Interior — hechos conocidos",
-                [
-                    {"label": f"Total delitos ({ky})", "value": _fmt_int(total_cur)},
-                    {"label": f"Var. {ky} vs {kp}", "value": var_txt, "sub": var_sub},
-                    {"label": f"Esclarecimiento ({ky})", "value": solve_rate},
-                    {"label": f"Motivo principal ({ky})", "value": top_motive},
-                ],
-            )
-
-    if show_fisc:
-        years_fisc_sel = [y for y in selected_years if y in years_fisc]
-        if not years_fisc_sel:
-            st.info("La Fiscalía no tiene datos para los años seleccionados.")
-        else:
-            fy = max(years_fisc_sel)
-            fp = fy - 1
-            cards = []
-            for st_code, corto in TIPOS_CORTOS.items():
-                serie = df_fisc_tot[df_fisc_tot["source_type"] == st_code].set_index("year")["value"]
-                cur = int(serie[fy]) if fy in serie.index else None
-                prev = int(serie[fp]) if fp in serie.index else None
-                var = _fmt_var(cur, prev)
-                if cur is None:
-                    sub = "No publicado"
-                elif var is None:
-                    sub = f"Sin dato de {fp}"
-                else:
-                    sub = f"{var} vs {fp}"
-                cards.append({
-                    "label": f"{corto} ({fy})",
-                    "value": _fmt_int(cur) if cur is not None else "Sin dato",
-                    "sub": sub,
-                })
-            _render_kpi_row("Fiscalía General del Estado — actividad del Ministerio Fiscal", cards, "fiscalia")
-            st.caption(
-                "Las tarjetas de Fiscalía usan el total oficial de cada año y no dependen del filtro de motivos: "
-                "un mismo procedimiento puede tener varios motivos, por lo que la suma por motivo puede superar el total."
-            )
-
-    # ══════════════════ BLOQUE MINISTERIO DEL INTERIOR ══════════════════
-    if show_int and not df_totals_f.empty:
-        if fuente == FUENTE_TODAS:
-            st.markdown("---")
-            st.markdown("## Ministerio del Interior")
-
-        # ── Evolución temporal ──
-        st.markdown("---")
-        st.markdown("### Evolución de delitos de odio por año")
-        agg_year = df_totals_f.groupby(["year", "motivo"])["crimes_total"].sum().reset_index()
-        tab_line, tab_bar = st.tabs(["Líneas", "Barras apiladas"])
-        with tab_line:
-            fig_line = px.line(
-                agg_year, x="year", y="crimes_total", color="motivo", markers=True,
-                labels={"year": "Año", "crimes_total": "Nº delitos", "motivo": "Motivo"},
-                color_discrete_sequence=DELITOS_COLORS,
-            )
-            fig_line.update_layout(xaxis=dict(dtick=1), legend=dict(orientation="h", yanchor="bottom", y=-0.35), height=500)
-            st.plotly_chart(fig_line, use_container_width=True, theme=None)
-        with tab_bar:
-            fig_bar = px.bar(
-                agg_year, x="year", y="crimes_total", color="motivo",
-                labels={"year": "Año", "crimes_total": "Nº delitos", "motivo": "Motivo"},
-                color_discrete_sequence=DELITOS_COLORS,
-            )
-            fig_bar.update_layout(barmode="stack", xaxis=dict(dtick=1), legend=dict(orientation="h", yanchor="bottom", y=-0.35), height=500)
-            st.plotly_chart(fig_bar, use_container_width=True, theme=None)
-        if "Islamofobia" in set(agg_year["motivo"]):
-            st.caption("Islamofobia se registra como motivo propio a partir de 2025.")
-
-        # ── Tasa de esclarecimiento (respeta el filtro de motivos) ──
-        st.markdown("---")
-        st.markdown("### Tasa de esclarecimiento por motivo")
-        years_int_sel = sorted([y for y in selected_years if y in years_int], reverse=True)
-        col_yr = st.selectbox("Año de referencia", years_int_sel, key="solve_year")
-        totals_yr = df_kpi[df_kpi["year"] == col_yr].groupby("motivo")["crimes_total"].sum().reset_index()
-        solved_yr = (
-            df_solved[(df_solved["year"] == col_yr) & df_solved["motivo"].isin(selected_motives)]
-            .groupby("motivo")["crimes_solved"].sum().reset_index()
-        )
-        merged = totals_yr.merge(solved_yr, on="motivo", how="left").fillna(0)
-        merged["no_esclarecidos"] = merged["crimes_total"] - merged["crimes_solved"]
-        merged = merged.sort_values("crimes_total", ascending=True)
-        fig_solve = go.Figure()
-        fig_solve.add_trace(go.Bar(y=merged["motivo"], x=merged["crimes_solved"], name="Esclarecidos", orientation="h", marker_color=COLORS["success"]))
-        fig_solve.add_trace(go.Bar(y=merged["motivo"], x=merged["no_esclarecidos"], name="No esclarecidos", orientation="h", marker_color=COLORS["muted"]))
-        fig_solve.update_layout(barmode="stack", xaxis_title="Nº delitos", height=450, legend=dict(orientation="h", yanchor="bottom", y=-0.2))
-        _apply_horizontal_bar_labels(fig_solve)
-        st.plotly_chart(fig_solve, use_container_width=True, theme=None)
-
-        # ── Perfil de autores por edad ──
-        st.markdown("---")
-        st.markdown("### Perfil de autores por grupo de edad")
-        df_age_f = df_age[df_age["year"].isin(selected_years) & (df_age["age_group_code"] != "DESCONOCIDA")].copy()
-        age_order_labels = [_age_label(a) for a in AGE_ORDER if a != "DESCONOCIDA"]
-        df_age_f["grupo_edad"] = pd.Categorical(df_age_f["grupo_edad"], categories=age_order_labels, ordered=True)
-        tab_age_bar, tab_age_line = st.tabs(["Por año", "Evolución"])
-        age_agg = df_age_f.groupby(["year", "grupo_edad"], observed=True)["n_authors"].sum().reset_index()
-        with tab_age_bar:
-            age_bar = age_agg.assign(año=age_agg["year"].astype(str))
-            fig_age = px.bar(
-                age_bar, x="grupo_edad", y="n_authors", color="año", barmode="group",
-                labels={"grupo_edad": "Grupo de edad", "n_authors": "Nº autores", "año": "Año"},
-                color_discrete_sequence=DELITOS_COLORS,
-            )
-            fig_age.update_layout(height=450)
-            st.plotly_chart(fig_age, use_container_width=True, theme=None)
-        with tab_age_line:
-            fig_age_l = px.line(
-                age_agg, x="year", y="n_authors", color="grupo_edad", markers=True,
-                labels={"year": "Año", "n_authors": "Nº autores", "grupo_edad": "Grupo de edad"},
-                color_discrete_sequence=DELITOS_COLORS,
-            )
-            fig_age_l.update_layout(xaxis=dict(dtick=1), height=450)
-            st.plotly_chart(fig_age_l, use_container_width=True, theme=None)
-
-        # ── Investigados por sexo ──
-        st.markdown("---")
-        st.markdown("### Investigados/detenidos por sexo y motivo")
-        df_sex_f = df_sex[df_sex["year"].isin(selected_years) & df_sex["motivo"].isin(selected_motives)]
-        sex_agg = df_sex_f.groupby("motivo")[["male", "female"]].sum().reset_index().sort_values("male", ascending=True)
-        fig_sex = go.Figure()
-        fig_sex.add_trace(go.Bar(y=sex_agg["motivo"], x=sex_agg["male"], name="Hombres", orientation="h", marker_color="#3498DB"))
-        fig_sex.add_trace(go.Bar(y=sex_agg["motivo"], x=sex_agg["female"], name="Mujeres", orientation="h", marker_color="#E74C3C"))
-        fig_sex.update_layout(barmode="stack", xaxis_title="Nº investigados/detenidos", height=450, legend=dict(orientation="h", yanchor="bottom", y=-0.2))
-        _apply_horizontal_bar_labels(fig_sex)
-        st.plotly_chart(fig_sex, use_container_width=True, theme=None)
-        tot_sex = sex_agg["male"] + sex_agg["female"]
-        sex_agg["pct_mujeres"] = (sex_agg["female"] / tot_sex.where(tot_sex > 0) * 100).round(1)
-        with st.expander("Detalle: % mujeres por motivo"):
-            st.dataframe(
-                sex_agg[["motivo", "male", "female", "pct_mujeres"]]
-                .rename(columns={"motivo": "Motivo", "male": "Hombres", "female": "Mujeres", "pct_mujeres": "% Mujeres"})
-                .sort_values("% Mujeres", ascending=False),
-                use_container_width=True, hide_index=True,
-            )
-
-        # ── Tabla resumen Interior ──
-        st.markdown("---")
-        st.markdown("### Tabla resumen por año y motivo (Interior)")
-        summary = (
-            df_totals_f.groupby(["year", "motivo"])["crimes_total"].sum().reset_index()
-            .pivot_table(index="motivo", columns="year", values="crimes_total", fill_value=0)
-        )
-        summary["Total"] = summary.sum(axis=1)
-        summary = summary.sort_values("Total", ascending=False)
-        st.dataframe(summary, use_container_width=True)
-
-        csv_items += [
-            ("interior_totales_filtrados", df_totals_f),
-            ("interior_esclarecidos_filtrados", df_solved_f),
-            ("interior_evolucion_anual", agg_year),
-            ("interior_esclarecimiento_motivo", merged),
-            ("interior_autores_edad", age_agg),
-            ("interior_investigados_sexo", sex_agg),
-            ("interior_resumen_tabla", summary.reset_index()),
-        ]
-        fig_items += [
-            {"title": "Interior — evolución anual (líneas)", "fig": fig_line, "kind": "plotly"},
-            {"title": "Interior — evolución anual (barras)", "fig": fig_bar, "kind": "plotly"},
-            {"title": "Interior — tasa de esclarecimiento", "fig": fig_solve, "kind": "plotly"},
-            {"title": "Interior — autores por edad (barras)", "fig": fig_age, "kind": "plotly"},
-            {"title": "Interior — autores por edad (líneas)", "fig": fig_age_l, "kind": "plotly"},
-            {"title": "Interior — investigados por sexo", "fig": fig_sex, "kind": "plotly"},
-        ]
-
-    # ══════════════════ BLOQUE FISCALÍA ══════════════════
-    if show_fisc and not df_fisc_tot.empty:
-        if fuente == FUENTE_TODAS:
-            st.markdown("---")
-            st.markdown("## Fiscalía General del Estado")
-
-        # ── Evolución de la actividad ──
-        st.markdown("---")
-        st.markdown("### Fiscalía: evolución de la actividad del Ministerio Fiscal")
-        evo = df_fisc_tot[df_fisc_tot["year"].isin(selected_years)].sort_values("year")
-        fig_fevo = px.line(
-            evo, x="year", y="value", color="tipo", markers=True,
-            labels={"year": "Año", "value": "Nº", "tipo": "Tipo"},
-            color_discrete_map=TIPOS_COLORS,
-            category_orders={"tipo": list(TIPOS_FISCALIA.values())},
-        )
-        fig_fevo.update_layout(xaxis=dict(dtick=1), legend=dict(orientation="h", yanchor="bottom", y=-0.35), height=450)
-        st.plotly_chart(fig_fevo, use_container_width=True, theme=None)
-        st.caption(
-            "Año = año de los datos (cada Memoria anual de la Fiscalía publica los del año anterior). "
-            "Los años sin punto no tienen total publicado."
-        )
-
-        # ── Motivos de discriminación ──
-        st.markdown("---")
-        st.markdown("### Fiscalía: motivos de discriminación")
-        tipos_sel = st.multiselect(
-            "Tipo de actuación", list(TIPOS_FISCALIA.values()),
-            default=[TIPOS_FISCALIA["investigation"], TIPOS_FISCALIA["complaint"]],
-            key="delitos_fisc_tipos",
-        )
-        df_mot = _fiscalia_motivos_filtrados(df_fisc, selected_motives)
-        df_mot = df_mot[df_mot["year"].isin(selected_years) & df_mot["tipo"].isin(tipos_sel)]
-        pros_agg = df_mot.groupby(["motivo", "tipo"])["value"].sum().reset_index()
-        fig_pros = None
-        if pros_agg.empty:
-            st.info("La Fiscalía solo publica motivos desde los datos de 2022. No hay datos de motivos para esta selección.")
-        else:
-            fig_pros = px.bar(
-                pros_agg, x="value", y="motivo", color="tipo", orientation="h", barmode="group",
-                labels={"value": "Cantidad", "motivo": "Motivo", "tipo": "Tipo"},
-                color_discrete_map=TIPOS_COLORS,
-            )
-            fig_pros.update_layout(height=550, yaxis=dict(categoryorder="total ascending"), legend=dict(orientation="h", yanchor="bottom", y=-0.2))
-            _apply_horizontal_bar_labels(fig_pros)
-            st.plotly_chart(fig_pros, use_container_width=True, theme=None)
-            notas = ["Un mismo procedimiento puede tener varios motivos: la suma por motivo puede superar el total."]
-            if 2022 in set(df_mot["year"]):
-                notas.append("En 2022 la Fiscalía publicó algunos motivos agrupados (marcados como «agrupado»).")
-            years_sin = sorted(y for y in selected_years if y in years_fisc and y < 2022)
-            if years_sin:
-                notas.append(f"Sin desglose por motivo en {', '.join(map(str, years_sin))}.")
-            st.caption(" ".join(notas))
-
-        det = df_fisc[df_fisc["motive_code"].str.startswith("DET_") & df_fisc["year"].isin(selected_years)]
-        if not det.empty and "Religión / Creencias" in selected_motives:
-            with st.expander("Detalle de Religión / Creencias (desglose publicado desde 2025)"):
-                st.dataframe(
-                    det.pivot_table(index="motive_label", columns="tipo", values="value", aggfunc="sum", fill_value=0)
-                    .rename_axis(index="Detalle", columns=None),
-                    use_container_width=True,
-                )
-
-        # ── Artículos del Código Penal ──
-        st.markdown("---")
-        st.markdown("### Fiscalía: artículos del Código Penal")
-        tipos_art = [TIPOS_FISCALIA[c] for c in ("investigation", "indictment", "sentence")]
-        tipo_art = st.selectbox("Tipo de actuación", tipos_art, key="delitos_fisc_tipo_art")
-        df_art_f = df_fisc_art[df_fisc_art["year"].isin(selected_years) & (df_fisc_art["tipo"] == tipo_art)]
-        art_agg = (
-            df_art_f.groupby(["legal_article", "legal_description"])["n"].sum().reset_index()
-            .sort_values("n", ascending=True)
-        )
-        fig_art = None
-        if art_agg.empty:
-            st.info("No hay datos por artículo para esta selección.")
-        else:
-            fig_art = px.bar(
-                art_agg, x="n", y=art_agg["legal_article"] + " — " + art_agg["legal_description"],
-                orientation="h", labels={"n": f"Nº ({tipo_art.lower()})", "y": "Artículo"},
-                color_discrete_sequence=[COLORS["primary"]],
-            )
-            fig_art.update_layout(height=450, yaxis_title="")
-            _apply_horizontal_bar_labels(fig_art)
-            st.plotly_chart(fig_art, use_container_width=True, theme=None)
-            if tipo_art == TIPOS_FISCALIA["sentence"]:
-                st.caption("En sentencias, una resolución puede apreciar varios delitos: la suma por artículo puede superar el número de sentencias.")
-
-        # ── Tabla resumen Fiscalía ──
-        st.markdown("---")
-        st.markdown("### Tabla resumen por año (Fiscalía)")
-        fis_summary = (
-            df_fisc_tot[df_fisc_tot["year"].isin(selected_years)]
-            .pivot_table(index="tipo", columns="year", values="value", aggfunc="sum")
-            .reindex(list(TIPOS_FISCALIA.values()))
-        )
-        st.dataframe(
-            fis_summary.apply(lambda col: col.map(lambda v: "Sin dato" if pd.isna(v) else f"{int(v):,}")),
-            use_container_width=True,
-        )
-
-        csv_items += [
-            ("fiscalia_totales", df_fisc_tot[df_fisc_tot["year"].isin(selected_years)]),
-            ("fiscalia_motivos", pros_agg),
-            ("fiscalia_articulos", art_agg),
-            ("fiscalia_resumen_tabla", fis_summary.reset_index()),
-        ]
-        fig_items += [
-            {"title": "Fiscalía — evolución de la actividad", "fig": fig_fevo, "kind": "plotly"},
-            {"title": "Fiscalía — motivos de discriminación", "fig": fig_pros, "kind": "plotly"},
-            {"title": "Fiscalía — artículos del Código Penal", "fig": fig_art, "kind": "plotly"},
-        ]
-
-    render_section_exports(
-        section_key="delitos_oficiales",
-        section_title="Delitos de odio (oficial)",
-        csv_items=csv_items,
-        fig_items=fig_items,
+    tablas, figuras = [], []
+    if interior:
+        tabla, figs = _render_interior(totales, esclarecidos, edades, sexo, seleccion_anios, seleccion_motivos)
+        tablas.append(("Interior", tabla))
+        figuras.extend(figs)
+    if fiscal:
+        tabla, figs = _render_fiscalia(totales_fisc, fiscalia, articulos, seleccion_anios, seleccion_motivos)
+        tablas.append(("Fiscalía", tabla))
+        figuras.extend(figs)
+    with st.expander("Ver las tablas por año y motivo"):
+        for fuente_tabla, tabla in tablas:
+            encabezado_grafico(fuente_tabla)
+            if fuente_tabla == "Interior" and any(year < INTERIOR_MOTIVOS_DESDE for year in seleccion_anios):
+                nota_fuente(_NOTA_REVISION)
+            if tabla.empty:
+                st.info("No hay datos por motivo para esta selección.")
+            else:
+                st.dataframe(_tabla_es(tabla))
+    csv = [(f"{nombre.lower().replace('í', 'i')}_por_año_y_motivo", tabla.reset_index())
+           for nombre, tabla in tablas if not tabla.empty]
+    with descargas:
+        render_descargas_menu("delitos", titulo, csv, figuras, bajo_demanda=True)
+    nota_fuente(
+        "Fuentes: Ministerio del Interior, Informes sobre la evolución de los delitos de odio en España (2018–2025); "
+        "Fiscalía General del Estado, Memorias anuales (datos 2018–2025)."
     )
