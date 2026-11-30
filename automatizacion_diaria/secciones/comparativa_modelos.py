@@ -14,6 +14,8 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from components.constants import CATEGORIAS_LABELS, _expand_platforms, platform_label
+from components.medios import fuentes_de_medios
+from components.ui import selector_medios
 from components.ui import (
     _apply_horizontal_bar_labels,
     _render_section_header,
@@ -61,7 +63,7 @@ def load_comparativa(
                 END AS llm_pred,
                 e.clasificacion_principal AS llm_clasif,
                 e.categoria_odio_pred AS llm_categoria,
-                pm.source_media
+                pm.source_media, pm.platform
             FROM processed.scores s
             INNER JOIN processed.etiquetas_llm e USING (message_uuid)
             INNER JOIN processed.mensajes pm USING (message_uuid)
@@ -86,10 +88,7 @@ def render_comparativa():
         format_func=platform_label,
         placeholder="Todas las plataformas",
     )
-    sel_medios = fc2.multiselect(
-        "Medio", opts["medios"], default=[], key="comp_med",
-        placeholder="Todos los medios",
-    )
+    sel_medios = selector_medios(fc2, opts, key="comp_med")
     sel_cats = fc3.multiselect(
         "Categoría LLM",
         options=list(CATEGORIAS_LABELS.keys()),
@@ -104,7 +103,7 @@ def render_comparativa():
 
     df = load_comparativa(
         platforms=tuple(sel_platforms) if sel_platforms else None,
-        medios=tuple(sel_medios) if sel_medios else None,
+        medios=fuentes_de_medios(opts, sel_medios),
         categorias=tuple(sel_cats) if sel_cats else None,
         prioridades=tuple(sel_prio) if sel_prio else None,
     )

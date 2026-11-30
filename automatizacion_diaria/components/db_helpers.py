@@ -5,11 +5,11 @@ proviene de dashboard.py (evita ciclos con el entry point).
 """
 from __future__ import annotations
 
-import json
 import sys
+from collections import defaultdict
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, List, Optional, Tuple
 
 import pandas as pd
 import psycopg2
@@ -32,7 +32,7 @@ from components.constants import (
     platform_label,
 )
 
-_MEDIOS_JSON_PATH = _HERE / "medios_validos.json"
+from components.medios import _load_valid_media_map, _public_medio_label
 
 
 @st.cache_resource
@@ -96,44 +96,6 @@ def _pooled_conn():
         pool.putconn(conn, close=broken)
 
 
-@st.cache_data(ttl=86400, max_entries=64)
-def _load_valid_media_map() -> Tuple[Set[str], Dict[str, str]]:
-    """Carga el JSON con los medios válidos y el mapeo handle → nombre.
-    El JSON se genera a partir del Excel maestro y se despliega junto a la app.
-    """
-    with open(_MEDIOS_JSON_PATH, encoding="utf-8") as f:
-        data = json.load(f)
-    valid_names: Set[str] = set(data["valid_names"])
-    handle_to_name: Dict[str, str] = data["handle_to_name"]
-    return valid_names, handle_to_name
-
-
-def _public_medio_label(source_media: Any) -> Optional[str]:
-    """Nombre del medio monitorizado seguro para UI pública.
-
-    Solo devuelve texto si `source_media` está en la lista maestra de medios (o su handle
-    mapea a un nombre válido). Cualquier otro valor (p. ej. cuenta personal no catalogada)
-    devuelve None para no exponer identificadores.
-    """
-    if source_media is None:
-        return None
-    if isinstance(source_media, float) and pd.isna(source_media):
-        return None
-    sm = str(source_media).strip()
-    if not sm:
-        return None
-    try:
-        valid_names, handle_to_name = _load_valid_media_map()
-    except Exception:
-        return None
-    display = handle_to_name.get(sm, sm)
-    if display in valid_names:
-        return display
-    if sm in valid_names:
-        return sm
-    return None
-
-
 # ============================================================
 # DATA LOADING — filter-aware
 # ============================================================
@@ -153,15 +115,13 @@ def load_filter_options(access_raw: bool) -> dict:
         })
         platforms = platform_internal
 
-        medios = pd.read_sql(
-            "SELECT source_media FROM processed.mensajes "
+        origenes = pd.read_sql(
+            "SELECT source_media, COUNT(*) AS n FROM processed.mensajes "
             "WHERE source_media IS NOT NULL AND source_media != '' "
             "  AND source_media NOT IN %s "
-            "GROUP BY source_media "
-            "HAVING COUNT(*) >= 100 "
-            "ORDER BY source_media", conn,
+            "GROUP BY source_media", conn,
             params=[tuple(EXCLUDED_SOURCE_MEDIA)],
-        )["source_media"].tolist()
+        )
 
         prioridades = pd.read_sql(
             "SELECT DISTINCT priority FROM processed.scores "
@@ -173,12 +133,24 @@ def load_filter_options(access_raw: bool) -> dict:
             "WHERE clasificacion_principal IS NOT NULL ORDER BY clasificacion_principal", conn
         )["clasificacion_principal"].tolist()
 
+    fuentes = defaultdict(list)
+    volumen = defaultdict(int)
+    for origen, n in origenes.itertuples(index=False, name=None):
+        if nombre := _public_medio_label(origen):
+            fuentes[nombre].append(origen)
+            volumen[nombre] += n
+    medios_por_nombre = {
+        nombre: sorted(fuentes[nombre])
+        for nombre in sorted(fuentes)
+        if volumen[nombre] >= 100
+    }
     categorias = list(CATEGORIAS_LABELS.keys())
     intensidades = ["1", "2", "3"]
 
     return {
         "platforms": platforms,
-        "medios": medios,
+        "medios": list(medios_por_nombre),
+        "medios_por_nombre": medios_por_nombre,
         "categorias": categorias,
         "intensidades": intensidades,
         "prioridades": prioridades,

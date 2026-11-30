@@ -20,6 +20,8 @@ from components.constants import (
     _expand_platforms,
     platform_label,
 )
+from components.medios import fuentes_de_medios
+from components.ui import selector_medios
 from components.ui import (
     _render_section_header,
     _role_can_access_raw,
@@ -1015,15 +1017,13 @@ def render_panel_general():
         format_func=platform_label,
         placeholder="Todas las plataformas",
     )
-    sel_medios = fc2.multiselect(
-        "Medio", opts["medios"], default=[], key="pg_med",
-        placeholder="Todos los medios",
-    )
+    sel_medios = selector_medios(fc2, opts, key="pg_med")
 
+    _med_t = fuentes_de_medios(opts, sel_medios)
     kpis = load_kpis(
         _access_raw,
         platforms=tuple(sel_platforms) if sel_platforms else None,
-        medios=tuple(sel_medios) if sel_medios else None,
+        medios=_med_t,
     )
 
     mensajes_totales = kpis["total_raw"]
@@ -1056,7 +1056,6 @@ def render_panel_general():
     linea_actividad(_act + " Datos actualizados cada día.")
 
     _plat_t = tuple(sel_platforms) if sel_platforms else None
-    _med_t = tuple(sel_medios) if sel_medios else None
 
     # --- 1. Embudo de detección (base: mensajes procesados) ---
     fig_embudo = fig_plat = fig_int = None
