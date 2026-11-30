@@ -41,6 +41,8 @@ def fmt_proporcion(v: float) -> str:
         return "una cuarta parte"
     if 47 <= v <= 53:
         return "la mitad"
+    if 72 <= v <= 78:
+        return "tres de cada cuatro"
     return fmt_pct(v)
 
 
