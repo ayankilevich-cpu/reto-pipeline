@@ -193,6 +193,8 @@ def render_descargas_menu(
     section_title: str,
     csv_items: List[Tuple[str, pd.DataFrame]],
     fig_items: List[Dict[str, Any]],
+    *,
+    bajo_demanda: bool = False,
 ) -> None:
     """Menú compacto de descargas (st.popover). Avisos técnicos solo para admin."""
     clean_csv = [(n, df) for n, df in csv_items if isinstance(df, pd.DataFrame) and not df.empty]
@@ -200,6 +202,7 @@ def render_descargas_menu(
     if not clean_csv and not clean_figs:
         return
     es_admin = st.session_state.get("user_role") == "admin"
+    on_click = "ignore" if bajo_demanda else "rerun"
 
     with st.popover(":material/download: Descargar", use_container_width=False):
         if clean_csv:
@@ -213,19 +216,31 @@ def render_descargas_menu(
                     key=f"dlm_csv_{section_key}_{idx}",
                     icon=":material/table_view:",
                     use_container_width=True,
+                    on_click=on_click,
                 )
         if clean_figs:
-            pdf_bytes, pdf_errors = build_section_pdf_bytes(section_title, clean_figs)
-            if pdf_bytes:
+            if bajo_demanda:
+                def generar_pdf() -> bytes:
+                    datos, _ = build_section_pdf_bytes(section_title, clean_figs)
+                    if datos is None:
+                        raise RuntimeError("La exportación a PDF no está disponible en este momento.")
+                    return datos
+
+                pdf_data = generar_pdf
+                pdf_errors = []
+            else:
+                pdf_data, pdf_errors = build_section_pdf_bytes(section_title, clean_figs)
+            if pdf_data:
                 st.caption("Gráficos")
                 st.download_button(
                     label="Gráficos de la sección (PDF)",
-                    data=pdf_bytes,
+                    data=pdf_data,
                     file_name=f"reto_{section_key}_graficos.pdf",
                     mime="application/pdf",
                     key=f"dlm_pdf_{section_key}",
                     icon=":material/picture_as_pdf:",
                     use_container_width=True,
+                    on_click=on_click,
                 )
             elif es_admin:
                 st.caption("Gráficos")
