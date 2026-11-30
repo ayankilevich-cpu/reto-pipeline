@@ -61,9 +61,9 @@ def encabezado_grafico(titulo: str, subtitulo: Optional[str] = None) -> None:
     )
 
 
-def nota_fuente(texto: str = FUENTE_RETO) -> None:
+def nota_fuente(texto: str = FUENTE_RETO, *, font_size: float = 12) -> None:
     st.markdown(
-        f"<p style='margin:-4px 0 12px;font-size:12px;color:{SUBTLE}'>"
+        f"<p style='margin:-4px 0 12px;font-size:{font_size}px;color:{SUBTLE}'>"
         f"{html.escape(texto)}</p>",
         unsafe_allow_html=True,
     )
