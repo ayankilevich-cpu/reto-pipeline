@@ -8,7 +8,7 @@ from typing import List, Optional, Tuple
 
 import streamlit as st
 
-from components.anonimizacion import MENCION_MASCARA
+from components.anonimizacion import enmascarar_texto_ui
 
 _AUTO_DIR = Path(__file__).resolve().parent.parent  # automatizacion_diaria/
 # Raíz del paquete ReTo (logo y carpeta logos/ están ahí, no dentro de automatizacion_diaria/)
@@ -143,13 +143,17 @@ def _ui_label(text: str) -> str:
     return text.replace("LLM", "IA")
 
 
-def _anonimizar_texto_mensaje(texto: str, *, enmascarar_menciones: bool = False) -> str:
-    """Elimina enlaces y trata las menciones antes de mostrar un mensaje."""
-    if enmascarar_menciones:
-        texto = re.sub(r"(?i)(?:https?://|www\.|(?:x|twitter|youtube)\.com/|youtu\.be/)\S+", "", texto)
-        texto = re.sub(r"[\w.+%-]*@[\w.-]+", MENCION_MASCARA, texto)
-    else:
-        texto = re.sub(r'@\S+', '', texto)
-        texto = re.sub(r'http\S+', '', texto)
-    texto = re.sub(r'\s+', ' ', texto).strip()
-    return texto
+def selector_medios(contenedor, opciones: dict, *, key: str):
+    """Elimina selecciones antiguas antes de enviar las opciones públicas al navegador."""
+    nombres = opciones["medios"]
+    anterior = st.session_state.get(key, [])
+    if anterior and any(nombre not in nombres for nombre in anterior):
+        st.session_state[key] = [nombre for nombre in anterior if nombre in nombres]
+    return contenedor.multiselect(
+        "Medio", nombres, default=[], key=key, placeholder="Todos los medios",
+    )
+
+
+def _anonimizar_texto_mensaje(texto: str, *, identificadores=()) -> str:
+    """Prepara un mensaje para su publicación manteniendo la máscara de mención."""
+    return " ".join(enmascarar_texto_ui(texto, identificadores=identificadores).split())

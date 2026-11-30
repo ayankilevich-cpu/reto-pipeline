@@ -11,10 +11,8 @@ import psycopg2
 import streamlit as st
 
 from components.anonimizacion import MENCION_MASCARA
-from components.buscador_datos import (
-    MEDIO_SIN_NOMBRE, _catalogo_buscador, _load_buscador_agregados,
-    _load_buscador_muestra, _patron_cuentas_medios,
-)
+from components.buscador_datos import _load_buscador_agregados, _load_buscador_muestra
+from components.medios import _public_medio_label, medio_publico
 from components.chart_style import (
     INK, INT_LABEL, MUTED, NAVY, SUBTLE, encabezado_grafico,
     fmt_int, fmt_pct, fmt_proporcion, kpi_tarjetas, nota_fuente,
@@ -38,19 +36,13 @@ _MESES = (
 )
 
 
-def _texto_publico(texto: str, cuentas: re.Pattern) -> str:
-    limpio = _anonimizar_texto_mensaje(texto, enmascarar_menciones=True)
-    return cuentas.sub(MENCION_MASCARA, limpio)
-
-
 def _enviar_busqueda() -> None:
-    cuentas = _patron_cuentas_medios()
     anterior = st.session_state.get(_TERMINO, "")
     introducido = st.session_state[_INPUT].strip()
     # Permite volver a enviar una búsqueda cuyo texto visible ya está enmascarado.
-    if introducido != _texto_publico(anterior, cuentas) or not introducido:
+    if introducido != _anonimizar_texto_mensaje(anterior) or not introducido:
         st.session_state[_TERMINO] = introducido
-    st.session_state[_INPUT] = _texto_publico(introducido, cuentas)
+    st.session_state[_INPUT] = _anonimizar_texto_mensaje(introducido)
 
 
 def _elegir_sugerencia() -> None:
@@ -142,7 +134,7 @@ def _respuesta(termino: str, datos: dict) -> None:
     primera, ultima = _fecha(datos["primera_fecha"]), _fecha(datos["ultima_fecha"])
     periodo = f" entre el {primera} y el {ultima}" if primera != "—" else ""
     medios = datos["medios"]
-    visible = html.escape(_texto_publico(termino, _patron_cuentas_medios()) or "término oculto")
+    visible = html.escape(_anonimizar_texto_mensaje(termino) or "término oculto")
     st.markdown(
         f'<p style="font-size:22px;font-weight:600;color:{INK}">«<mark style="background:#FFF1C2;color:{INK}">{visible}</mark>» '
         f'aparece en {fmt_int(total)} {"comentario" if total == 1 else "comentarios"} de '
@@ -326,12 +318,12 @@ def _ia(datos: dict) -> None:
 
 
 def _muestra_publica(df: pd.DataFrame) -> pd.DataFrame:
-    cuentas = _patron_cuentas_medios()
     return pd.DataFrame({
         "Plataforma": df["platform"].map(_plataforma),
-        "Medio": df["source_media"].map(_catalogo_buscador()).fillna(MEDIO_SIN_NOMBRE),
+        "Medio": [medio_publico(origen, plataforma) for origen, plataforma in zip(df["source_media"], df["platform"])],
         "Fecha": df["created_at"].map(lambda valor: _fecha(valor, hora=True)),
-        "Texto anonimizado": df["content_original"].fillna("").map(lambda texto: _texto_publico(texto, cuentas)),
+        "Texto anonimizado": [_anonimizar_texto_mensaje(texto, identificadores=(origen,) if _public_medio_label(origen) != origen else ())
+                              for texto, origen in zip(df["content_original"].fillna(""), df["source_media"])],
         "Clasificación IA": df["clasificacion_principal"].map(_etiqueta_clasificacion),
         "Categoría": df["categoria_odio_pred"].map(lambda valor: CATEGORIAS_LABELS.get(valor, "Otra categoría") if pd.notna(valor) else ""),
         "Intensidad": df["intensidad_pred"].map(lambda valor: str(valor) if str(valor) in INT_LABEL else ""),
