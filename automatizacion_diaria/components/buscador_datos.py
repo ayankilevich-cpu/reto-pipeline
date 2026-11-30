@@ -60,7 +60,7 @@ def _filtros_sql(termino, plataforma, categoria, fecha_desde, fecha_hasta):
         campos["hasta"] = fecha_hasta
     categoria_sql = ""
     if categoria:
-        categoria_sql = "WHERE e.categoria_odio_pred = %(categoria)s AND e.clasificacion_principal IS NOT NULL"
+        categoria_sql = "AND e.categoria_odio_pred = %(categoria)s AND e.clasificacion_principal IS NOT NULL"
         campos["categoria"] = categoria
     return " AND ".join(condiciones), categoria_sql, campos
 
@@ -75,6 +75,31 @@ _CLASIFICACION = """
         LIMIT 1
     ) e ON TRUE
 """
+# Las comprobaciones devuelven como máximo una fila por mensaje, aunque haya
+# varias puntuaciones o validaciones almacenadas.
+_SENALES_ODIO = f"""
+    {_CLASIFICACION}
+    LEFT JOIN LATERAL (
+        SELECT true AS odio
+        FROM processed.gold_dataset
+        WHERE message_uuid = m.message_uuid AND y_odio_bin = 1
+        LIMIT 1
+    ) g ON TRUE
+    LEFT JOIN LATERAL (
+        SELECT true AS alta
+        FROM processed.scores
+        WHERE m.platform IN ('x', 'twitter')
+          AND message_uuid = m.message_uuid AND priority = 'alta'
+        LIMIT 1
+    ) s ON TRUE
+    CROSS JOIN LATERAL (
+        SELECT (e.clasificacion_principal = 'ODIO') IS TRUE AS ia,
+               g.odio IS TRUE AS gold,
+               s.alta IS TRUE AS prefiltro_x,
+               (m.platform = 'youtube' AND m.relevante_llm = 'SI') IS TRUE AS filtro_youtube
+    ) senal
+"""
+_POSIBLE_ODIO = "(senal.ia OR senal.gold OR senal.prefiltro_x OR senal.filtro_youtube)"
 _ORDEN_RECIENTES = "ORDER BY m.created_at DESC NULLS LAST, m.message_uuid DESC"
 
 
@@ -82,12 +107,14 @@ _ORDEN_RECIENTES = "ORDER BY m.created_at DESC NULLS LAST, m.message_uuid DESC"
 def _load_buscador_agregados(
     termino: str, plataforma: str | None, categoria: str | None,
     fecha_desde: date | None, fecha_hasta: date | None,
+    *, solo_posible_odio: bool = False,
 ) -> dict:
     """Agrega todos los resultados en PostgreSQL. Los medios salen con etiqueta pública."""
     where, categoria_sql, params = _filtros_sql(termino, plataforma, categoria, fecha_desde, fecha_hasta)
     medios = _catalogo_buscador()
     params.update(fuentes=list(medios), nombres=list(medios.values()),
-                  intensidades=list(INT_LABEL), medio_sin_nombre=MEDIO_SIN_NOMBRE)
+                  intensidades=list(INT_LABEL), medio_sin_nombre=MEDIO_SIN_NOMBRE,
+                  solo_posible_odio=solo_posible_odio)
     sql = f"""
         WITH medios_publicos AS (
             SELECT * FROM unnest(%(fuentes)s::text[], %(nombres)s::text[]) AS t(fuente, medio)
@@ -95,32 +122,50 @@ def _load_buscador_agregados(
             SELECT m.source_media, p.medio, m.created_at,
                    CASE WHEN m.platform = 'twitter' THEN 'x' ELSE COALESCE(m.platform, 'otra') END AS plataforma,
                    date_trunc('week', m.created_at AT TIME ZONE 'Europe/Madrid')::date AS semana,
-                   e.clasificacion_principal, e.categoria_odio_pred, e.intensidad_pred
+                   e.clasificacion_principal, e.categoria_odio_pred, e.intensidad_pred,
+                   senal.ia, senal.gold, senal.prefiltro_x, senal.filtro_youtube,
+                   {_POSIBLE_ODIO} AS posible_odio
             FROM (
-                SELECT m.message_uuid, m.source_media, m.created_at, m.platform
+                SELECT m.message_uuid, m.source_media, m.created_at, m.platform, m.relevante_llm
                 FROM processed.mensajes m
                 WHERE {where}
             ) m
             JOIN medios_publicos p ON p.fuente = m.source_media
-            {_CLASIFICACION}
+            {_SENALES_ODIO}
+            WHERE TRUE
             {categoria_sql}
+        ), seleccion AS (
+            SELECT * FROM coincidencias WHERE NOT %(solo_posible_odio)s OR posible_odio
         ), por_plataforma AS (
-            SELECT plataforma, count(*) AS n FROM coincidencias GROUP BY plataforma
+            SELECT plataforma,
+                   count(*) FILTER (WHERE NOT %(solo_posible_odio)s OR posible_odio) AS n,
+                   count(*) FILTER (WHERE posible_odio) AS n_posible_odio
+            FROM coincidencias GROUP BY plataforma
         ), por_semana AS (
-            SELECT semana, count(*) AS n FROM coincidencias WHERE semana IS NOT NULL GROUP BY semana
+            SELECT semana, count(*) AS n FROM seleccion WHERE semana IS NOT NULL GROUP BY semana
         ), por_medio AS (
             SELECT COALESCE(medio, %(medio_sin_nombre)s) AS medio, plataforma, count(*) AS n
-            FROM coincidencias
+            FROM seleccion
             GROUP BY COALESCE(medio, source_media), medio, plataforma
         ), por_clasificacion AS (
             SELECT clasificacion_principal, count(*) AS n
-            FROM coincidencias WHERE clasificacion_principal IS NOT NULL GROUP BY clasificacion_principal
+            FROM seleccion WHERE clasificacion_principal IS NOT NULL GROUP BY clasificacion_principal
         ), por_categoria AS (
-            SELECT categoria_odio_pred, count(*) AS n FROM coincidencias
+            SELECT categoria_odio_pred, count(*) AS n FROM seleccion
             WHERE clasificacion_principal = 'ODIO' AND categoria_odio_pred IS NOT NULL
             GROUP BY categoria_odio_pred
         )
         SELECT count(*) AS total,
+               (SELECT count(*) FROM coincidencias) AS total_sin_posible_odio,
+               count(*) FILTER (WHERE posible_odio) AS posible_odio,
+               COALESCE((SELECT jsonb_object_agg(plataforma, n_posible_odio) FROM por_plataforma), '{{}}')
+                   AS posible_odio_por_plataforma,
+               jsonb_build_object(
+                   'ia', count(*) FILTER (WHERE ia),
+                   'gold', count(*) FILTER (WHERE gold),
+                   'prefiltro_x', count(*) FILTER (WHERE prefiltro_x),
+                   'filtro_youtube', count(*) FILTER (WHERE filtro_youtube)
+               ) AS posible_odio_por_motivo,
                count(DISTINCT COALESCE(medio, source_media)) AS medios,
                min(created_at) AS primera_fecha,
                max(created_at) AS ultima_fecha,
@@ -131,12 +176,13 @@ def _load_buscador_agregados(
                100.0 * count(*) FILTER (WHERE clasificacion_principal IS NOT NULL AND plataforma = 'youtube')
                    / NULLIF(count(clasificacion_principal), 0) AS pct_youtube_clasificados,
                max(created_at) FILTER (WHERE clasificacion_principal IS NOT NULL) AS ultimo_clasificado,
-               COALESCE((SELECT jsonb_object_agg(plataforma, n) FROM por_plataforma), '{{}}') AS plataformas,
+               COALESCE((SELECT jsonb_object_agg(plataforma, n) FILTER (WHERE n > 0) FROM por_plataforma), '{{}}')
+                   AS plataformas,
                COALESCE((SELECT jsonb_agg(p ORDER BY semana) FROM por_semana p), '[]') AS semanas,
                COALESCE((SELECT jsonb_agg(p ORDER BY n DESC, medio, plataforma) FROM por_medio p), '[]') AS por_medio,
                COALESCE((SELECT jsonb_object_agg(clasificacion_principal, n) FROM por_clasificacion), '{{}}') AS clasificaciones,
                COALESCE((SELECT jsonb_object_agg(categoria_odio_pred, n) FROM por_categoria), '{{}}') AS categorias
-        FROM coincidencias
+        FROM seleccion
     """
     with _pooled_conn() as conn, conn.cursor() as cur:
         cur.execute(sql, params)
@@ -147,25 +193,28 @@ def _load_buscador_agregados(
 def _load_buscador_muestra(
     termino: str, plataforma: str | None, categoria: str | None,
     fecha_desde: date | None, fecha_hasta: date | None, limite: int = 5000,
+    *, solo_posible_odio: bool = False,
 ) -> pd.DataFrame:
     """Recupera los mensajes más recientes con los mismos filtros que los agregados."""
     where, categoria_sql, params = _filtros_sql(termino, plataforma, categoria, fecha_desde, fecha_hasta)
-    params.update(fuentes=list(_catalogo_buscador()), limite=limite)
-    # Sin categoría se puede limitar antes de consultar la clasificación de cada mensaje.
+    params.update(fuentes=list(_catalogo_buscador()), limite=limite, solo_posible_odio=solo_posible_odio)
+    # Solo se puede limitar antes de los cruces si los filtros no necesitan sus datos.
     limite_sql = "LIMIT %(limite)s"
-    preseleccion = f"{_ORDEN_RECIENTES} {limite_sql}" if not categoria else ""
+    preseleccion = f"{_ORDEN_RECIENTES} {limite_sql}" if not (categoria or solo_posible_odio) else ""
     with _pooled_conn() as conn:
         return pd.read_sql_query(
             f"""
             SELECT m.message_uuid, m.content_original, m.source_media, m.platform, m.created_at,
-                   e.clasificacion_principal, e.categoria_odio_pred, e.intensidad_pred, e.resumen_motivo
+                   e.clasificacion_principal, e.categoria_odio_pred, e.intensidad_pred, e.resumen_motivo,
+                   {_POSIBLE_ODIO} AS posible_odio
             FROM (
-                SELECT m.message_uuid, m.content_original, m.source_media, m.platform, m.created_at
+                SELECT m.message_uuid, m.content_original, m.source_media, m.platform, m.created_at, m.relevante_llm
                 FROM processed.mensajes m
                 WHERE {where}
                 {preseleccion}
             ) m
-            {_CLASIFICACION}
+            {_SENALES_ODIO}
+            WHERE (NOT %(solo_posible_odio)s OR {_POSIBLE_ODIO})
             {categoria_sql}
             {_ORDEN_RECIENTES}
             {limite_sql}
