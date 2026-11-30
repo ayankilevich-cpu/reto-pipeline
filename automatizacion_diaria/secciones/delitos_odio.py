@@ -34,10 +34,8 @@ from components.exports import render_descargas_menu
 # ── Constantes de la sección ─────────────────────────────────────────────
 DELITOS_YEAR_MIN = 2018  # la serie de Interior empieza en 2018; Fiscalía 2017 queda en BD
 
-# Retirar los cortes al validar y aplicar la migración de Interior.
-INTERIOR_MOTIVOS_DESDE = 2020
-INTERIOR_SEXO_MOTIVOS_DESDE = 2021
-_NOTA_REVISION = "Los datos por motivo de 2018 y 2019 están en revisión."
+INTERIOR_MOTIVOS_DESDE = 2018
+INTERIOR_SEXO_MOTIVOS_DESDE = 2018
 _AZUL_ACERO = "#8AA4BF"
 
 FUENTE_TODAS = "Ambas"
@@ -266,17 +264,6 @@ def _barras(pares, titulo):
     return _grafico(fig, titulo, mostrar=False)
 
 
-def _serie_interior(df, columna, motivos, datos_verificados):
-    datos = df[df["motivo"].isin(motivos)].groupby("year")[columna].sum()
-    anteriores = datos.index < INTERIOR_MOTIVOS_DESDE
-    if set(motivos).issuperset(df["motivo"].unique()):
-        for year, total in datos_verificados.items():
-            if year in datos.index and year < INTERIOR_MOTIVOS_DESDE:
-                datos.loc[year] = total
-        return datos
-    return datos.loc[~anteriores]
-
-
 def _interior_evolucion(serie):
     inicio, fin = int(serie.index[0]), int(serie.index[-1])
     ultimo = serie.iloc[-1]
@@ -366,10 +353,8 @@ def _edad_autores(edades, edad_desconocida, menores, pct_mujeres):
     return figura
 
 
-def _detalle_sexo(sexo, anios):
+def _detalle_sexo(sexo):
     with st.expander("Ver detalle por sexo y motivo"):
-        if any(y < INTERIOR_SEXO_MOTIVOS_DESDE for y in anios):
-            nota_fuente("Los datos por sexo y motivo de 2018 a 2020 están en revisión.")
         if sexo.empty:
             st.info("No hay datos por sexo y motivo para esta selección.")
             return None
@@ -395,17 +380,18 @@ def _detalle_sexo(sexo, anios):
 
 def _render_interior(totales, esclarecidos, edades, sexo, anios, motivos):
     _rotulo("MINISTERIO DEL INTERIOR · HECHOS CONOCIDOS")
+    totales = totales.loc[totales["year"].ge(INTERIOR_MOTIVOS_DESDE)]
     anios_interior = sorted(set(totales["year"]) & set(anios))
     if not anios_interior:
         st.info("El Ministerio del Interior no tiene datos para los años seleccionados.")
         return pd.DataFrame(), []
 
     year = anios_interior[-1]
-    seleccion = totales.loc[totales["year"].isin(anios) & totales["motivo"].isin(motivos)
-                            & totales["year"].ge(INTERIOR_MOTIVOS_DESDE)]
-    # Totales de delitos publicados en el informe de 2019 mientras se revisa su reparto por motivo.
-    conteos = _serie_interior(totales, "crimes_total", motivos, {2018: 1476, 2019: 1598})
-    resueltos = _serie_interior(esclarecidos, "crimes_solved", motivos, {})
+    totales = totales.loc[totales["motivo"].isin(motivos)]
+    esclarecidos = esclarecidos.loc[esclarecidos["motivo"].isin(motivos)]
+    seleccion = totales.loc[totales["year"].isin(anios)]
+    conteos = totales.groupby("year")["crimes_total"].sum()
+    resueltos = esclarecidos.groupby("year")["crimes_solved"].sum()
     conteos_sel = conteos[conteos.index.isin(anios)]
     total = conteos.get(year)
     n_resueltos = resueltos.get(year)
@@ -434,24 +420,16 @@ def _render_interior(totales, esclarecidos, edades, sexo, anios, motivos):
          f"{fmt_int(menores)} de {fmt_int(autores)} en {year}" if autores else ""),
     ], color_detalle=MUTED, detail_colors=[color_var], wrap_values=True)
 
-    if any(y < INTERIOR_MOTIVOS_DESDE for y in anios_interior):
-        nota_fuente(_NOTA_REVISION)
-        if set(motivos).issuperset(totales["motivo"].unique()):
-            nota_fuente("Para 2018 y 2019 se muestran los totales de delitos publicados por Interior en el informe de 2019.")
     figuras = []
     if not conteos_sel.empty:
         figuras.append(_interior_evolucion(conteos_sel))
     if "Islamofobia" in seleccion["motivo"].values:
         nota_fuente("El informe de 2025 publica la Islamofobia por separado y ofrece el dato retrospectivo de 2024.")
 
-    sexo_anios = sexo.loc[sexo["year"].isin(anios)]
-    sexo_anual = sexo_anios.groupby("year")[["male", "female"]].sum()
-    # Totales por sexo de los informes, mientras se revisa el desglose.
-    for y, valores in {2018: (463, 85), 2020: (502, 114)}.items():
-        if y in sexo_anual.index and y < INTERIOR_SEXO_MOTIVOS_DESDE:
-            sexo_anual.loc[y, ["male", "female"]] = valores
-    conocidos = sexo_anual.to_numpy().sum()
-    pct_mujeres = 100 * sexo_anual["female"].sum() / conocidos if conocidos else None
+    sexo_anios = sexo.loc[sexo["year"].isin(anios) & sexo["year"].ge(INTERIOR_SEXO_MOTIVOS_DESDE)]
+    por_sexo = sexo_anios[["male", "female"]].sum()
+    conocidos = por_sexo.sum()
+    pct_mujeres = 100 * por_sexo["female"] / conocidos if conocidos else None
     izq, der = st.columns(2)
     with izq, st.container(border=True):
         figura = _motivos_esclarecimiento(por_motivo)
@@ -461,10 +439,7 @@ def _render_interior(totales, esclarecidos, edades, sexo, anios, motivos):
         figura = _edad_autores(edades_agg, edad_desconocida, menores, pct_mujeres)
         if figura:
             figuras.append(figura)
-    fig_sexo = _detalle_sexo(
-        sexo_anios.loc[sexo_anios["year"].ge(INTERIOR_SEXO_MOTIVOS_DESDE) & sexo_anios["motivo"].isin(motivos)],
-        anios_interior,
-    )
+    fig_sexo = _detalle_sexo(sexo_anios.loc[sexo_anios["motivo"].isin(motivos)])
     if fig_sexo:
         figuras.append(fig_sexo)
 
@@ -694,8 +669,6 @@ def render_delitos():
     with st.expander("Ver las tablas por año y motivo"):
         for fuente_tabla, tabla in tablas:
             encabezado_grafico(fuente_tabla)
-            if fuente_tabla == "Interior" and any(year < INTERIOR_MOTIVOS_DESDE for year in seleccion_anios):
-                nota_fuente(_NOTA_REVISION)
             if tabla.empty:
                 st.info("No hay datos por motivo para esta selección.")
             else:
