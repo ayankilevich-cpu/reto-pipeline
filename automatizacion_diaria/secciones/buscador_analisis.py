@@ -75,7 +75,9 @@ def _panel_busqueda():
             "Prueba con:", ("okupas", "vivienda", "menas", "feminismo"),
             key=_SUGERENCIA, on_change=_elegir_sugerencia,
         )
-        plataforma, categoria, desde, hasta = st.columns([1.25, 1.65, 1, 1], vertical_alignment="bottom")
+        plataforma, categoria, desde, hasta, posible = st.columns(
+            [1.25, 1.65, 1, 1, 1.7], vertical_alignment="bottom",
+        )
         with plataforma:
             plat = st.segmented_control(
                 "Plataforma", ("Todas", "X", "YouTube"), default="Todas", key="buscador_plataforma",
@@ -90,7 +92,13 @@ def _panel_busqueda():
             fd = st.date_input("Desde", value=None, key="buscador_fecha_desde", format="DD/MM/YYYY")
         with hasta:
             fh = st.date_input("Hasta", value=None, key="buscador_fecha_hasta", format="DD/MM/YYYY")
-    return st.session_state.get(_TERMINO, ""), plat, cat, fd, fh
+        with posible:
+            solo_posible_odio = st.toggle(
+                "Solo mensajes con posible odio", key="buscador_posible_odio", value=False,
+                help="Mensajes marcados por la IA, por validación humana o por los filtros automáticos de cada plataforma "
+                     "(prefiltro en X, filtro de relevancia en YouTube). Es una señal, no una clasificación confirmada.",
+            )
+    return st.session_state.get(_TERMINO, ""), plat, cat, fd, fh, solo_posible_odio
 
 
 def _fecha(valor, *, hora: bool = False) -> str:
@@ -106,7 +114,7 @@ def _plataforma(valor) -> str:
     return PLATFORM_DISPLAY.get(valor, "Otra plataforma")
 
 
-def _alcance(plataforma, categoria, desde, hasta) -> None:
+def _alcance(plataforma, categoria, desde, hasta, solo_posible_odio: bool) -> None:
     if desde:
         periodo = f"Desde {_fecha(desde)}"
         if hasta:
@@ -120,6 +128,8 @@ def _alcance(plataforma, categoria, desde, hasta) -> None:
     partes.append(CATEGORIAS_LABELS[categoria] if categoria else "todas las categorías")
     if categoria:
         partes.append("solo mensajes clasificados por la IA")
+    if solo_posible_odio:
+        partes.append("solo mensajes con posible odio")
     st.markdown(f'<p style="font-size:13px;color:{MUTED}">{" · ".join(map(html.escape, partes))}</p>', unsafe_allow_html=True)
 
 
@@ -141,17 +151,26 @@ def _respuesta(termino: str, datos: dict) -> None:
     )
 
 
-def _cifras(datos: dict) -> None:
+def _cifras(datos: dict, solo_posible_odio: bool) -> None:
     total = datos["total"]
     plataformas = datos["plataformas"]
-    n_medio = datos["por_medio"][0]["n"]
+    concentracion = f"el primero concentra el {fmt_pct(100 * datos['por_medio'][0]['n'] / total)}" if total else ""
+    cobertura_ia = fmt_pct(100 * datos["clasificados"] / total) if total else fmt_pct(0)
     primero, ultimo = _fecha(datos["primera_fecha"]), _fecha(datos["ultima_fecha"])
+    total_base = datos["total_sin_posible_odio"]
+    n_posible = datos["posible_odio"]
+    cuota = fmt_pct(100 * n_posible / total_base) if total_base else fmt_pct(0)
+    tarjeta_posible = (
+        ("Sobre el total", cuota, f"de {fmt_int(total_base)}")
+        if solo_posible_odio else ("Con posible odio", fmt_int(n_posible), f"{cuota} de las menciones")
+    )
     with st.container(key="buscador_cifras"):
         kpi_tarjetas([
             ("Menciones", fmt_int(total), f"{fmt_int(plataformas.get('youtube', 0))} en YouTube · {fmt_int(plataformas.get('x', 0))} en X"),
-            ("Medios", fmt_int(datos["medios"]), f"el primero concentra el {fmt_pct(100 * n_medio / total)}"),
+            ("Medios", fmt_int(datos["medios"]), concentracion),
             ("Período", f"{primero} – {ultimo}" if primero != "—" else "—", "primera y última mención"),
-            ("Clasificados por IA", fmt_int(datos["clasificados"]), f"{fmt_pct(100 * datos['clasificados'] / total)} de las menciones"),
+            ("Clasificados por IA", fmt_int(datos["clasificados"]), f"{cobertura_ia} de las menciones" if total else ""),
+            tarjeta_posible,
         ], color_detalle=MUTED)
 
 
@@ -316,6 +335,7 @@ def _muestra_publica(df: pd.DataFrame) -> pd.DataFrame:
         "Clasificación IA": df["clasificacion_principal"].map(_etiqueta_clasificacion),
         "Categoría": df["categoria_odio_pred"].map(lambda valor: CATEGORIAS_LABELS.get(valor, "Otra categoría") if pd.notna(valor) else ""),
         "Intensidad": df["intensidad_pred"].map(lambda valor: str(valor) if str(valor) in INT_LABEL else ""),
+        "Posible odio": df["posible_odio"],
     })
 
 
@@ -337,6 +357,8 @@ def _tarjeta_mensaje(row: dict, patron: re.Pattern) -> str:
     if clasificacion:
         fondo, color = etiquetas.get(clasificacion, ("#EEF1F5", MUTED))
         marca = f' <span style="color:{color};background:{fondo};padding:2px 6px;border-radius:5px">{clasificacion} (IA)</span>'
+    if row["Posible odio"] and clasificacion != "Odio":
+        marca += ' <span style="color:#8A5A00;background:#FDF0E0;padding:2px 6px;border-radius:5px">Posible odio</span>'
     return (
         '<div class="buscador-mensaje" style="border:1px solid #E3E8EF;border-radius:9px;padding:10px 12px;margin:7px 0">'
         f'<div style="color:{MUTED};font-size:12px"><span style="background:#EEF1F5;padding:2px 6px;border-radius:5px">'
@@ -356,15 +378,18 @@ def _mensajes(muestra: pd.DataFrame, termino: str, filtros: tuple) -> None:
             encabezado_grafico("Mensajes más recientes", f"Anonimizados: las menciones a personas aparecen como {MENCION_MASCARA}.")
         with selector:
             modo = st.segmented_control(
-                "Mensajes", ("Todos", "Solo odio (IA)"), default="Todos",
+                "Mensajes", ("Todos", "Posible odio", "Odio (IA)"), default="Todos",
                 key="buscador_modo_mensajes", label_visibility="collapsed",
             ) or "Todos"
         alcance = filtros + (modo,)
         if st.session_state.get("buscador_lista_filtros") != alcance:
             st.session_state["buscador_lista_filtros"] = alcance
             st.session_state[_PAGINA] = 0
-        visibles = muestra if modo == "Todos" else muestra[muestra["Clasificación IA"] == "Odio"]
-        visibles = visibles.head(50)
+        if modo == "Posible odio":
+            muestra = muestra[muestra["Posible odio"]]
+        elif modo == "Odio (IA)":
+            muestra = muestra[muestra["Clasificación IA"] == "Odio"]
+        visibles = muestra.head(50)
         if visibles.empty:
             st.caption("No hay mensajes de este tipo en la muestra.")
             return
@@ -381,7 +406,7 @@ def _mensajes(muestra: pd.DataFrame, termino: str, filtros: tuple) -> None:
 
 
 def _descargas(muestra: pd.DataFrame, datos: dict, evolucion, medios) -> None:
-    export = muestra.copy()
+    export = muestra.drop(columns="Posible odio")
     # Evita que una hoja de cálculo interprete un comentario como fórmula.
     export["Texto anonimizado"] = export["Texto anonimizado"].map(
         lambda texto: "'" + texto if texto.startswith(("=", "+", "-", "@")) else texto,
@@ -418,10 +443,11 @@ def render_buscador_terminos() -> None:
         '<style>.st-key-buscador_panel{background:#F8FAFC;border:1px solid #E3E8EF;border-radius:12px}'
         '.st-key-buscador_cifras div[style*="white-space:nowrap"]{white-space:normal!important}</style>'
     )
-    termino, plataforma, categoria, desde, hasta = _panel_busqueda()
+    termino, plataforma, categoria, desde, hasta, solo_posible_odio = _panel_busqueda()
     filtros = (termino, {"X": "x", "YouTube": "youtube"}.get(plataforma), categoria, desde, hasta)
-    if st.session_state.get("buscador_filtros") != filtros:
-        st.session_state["buscador_filtros"] = filtros
+    alcance = filtros + (solo_posible_odio,)
+    if st.session_state.get("buscador_filtros") != alcance:
+        st.session_state["buscador_filtros"] = alcance
         st.session_state[_PAGINA] = 0
     if not termino:
         st.markdown(f'<p style="color:{MUTED}">Introduce una palabra o frase para empezar.</p>', unsafe_allow_html=True)
@@ -431,19 +457,24 @@ def render_buscador_terminos() -> None:
         return
     try:
         with st.spinner("Buscando comentarios…"):
-            datos = _load_buscador_agregados(*filtros)
-            muestra = _load_buscador_muestra(*filtros, limite=5000) if datos["total"] else None
+            datos = _load_buscador_agregados(*filtros, solo_posible_odio=solo_posible_odio)
+            muestra = (
+                _load_buscador_muestra(*filtros, limite=5000, solo_posible_odio=solo_posible_odio)
+                if datos["total"] else None
+            )
     except (psycopg2.Error, pd.errors.DatabaseError):
         st.warning("La búsqueda no está disponible en este momento. Inténtalo de nuevo en unos minutos.")
         return
     if datos["total"]:
         _respuesta(termino, datos)
-    _alcance(plataforma, categoria, desde, hasta)
+    _alcance(plataforma, categoria, desde, hasta, solo_posible_odio)
     if muestra is None:
+        if solo_posible_odio and datos["total_sin_posible_odio"]:
+            _cifras(datos, solo_posible_odio)
         st.info("No se encontraron mensajes para los filtros seleccionados.")
         return
 
-    _cifras(datos)
+    _cifras(datos, solo_posible_odio)
     evolucion = _evolucion(datos["semanas"])
     col_medios, col_ia = st.columns(2)
     with col_medios:
@@ -451,10 +482,11 @@ def render_buscador_terminos() -> None:
     with col_ia:
         _ia(datos)
     publica = _muestra_publica(muestra)
-    _mensajes(publica, termino, filtros)
+    _mensajes(publica, termino, alcance)
     with menu.container():
         _descargas(publica, datos, evolucion, medios)
     nota_fuente(
         "Fuente: ReTo · Fundación CIEDES. Búsqueda en los comentarios de los medios monitorizados. "
-        "Las cifras incluyen todos los resultados; la lista y el CSV, hasta 5.000 mensajes, los más recientes."
+        "Las cifras incluyen todos los resultados; la lista y el CSV, hasta 5.000 mensajes, los más recientes. "
+        "La cobertura del filtro de YouTube es parcial: solo una parte de los comentarios ha pasado por él."
     )
