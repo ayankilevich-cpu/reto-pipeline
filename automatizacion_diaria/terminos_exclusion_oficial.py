@@ -8,7 +8,7 @@ Regenerar: python sync_terminos_exclusion_oficial.py
 from __future__ import annotations
 
 # Una sola fuente en runtime: importada por dashboard.py
-TERMINOS_EXCLUSION_LEMAS: frozenset = frozenset({
+TERMINOS_EXCLUSION_LEMAS: frozenset[str] = frozenset({
     'ahora',
     'algo',
     'alguna',
@@ -132,6 +132,7 @@ TERMINOS_EXCLUSION_LEMAS: frozenset = frozenset({
     'favor',
     'forma',
     'fue',
+    'fuera',
     'fueron',
     'general',
     'gente',
@@ -180,6 +181,7 @@ TERMINOS_EXCLUSION_LEMAS: frozenset = frozenset({
     'los',
     'luego',
     'lugar',
+    'mal',
     'manera',
     'maneras',
     'mas',
@@ -249,6 +251,7 @@ TERMINOS_EXCLUSION_LEMAS: frozenset = frozenset({
     'país',
     'países',
     'pedro',
+    'pena',
     'peor',
     'periodista',
     'periodistas',
