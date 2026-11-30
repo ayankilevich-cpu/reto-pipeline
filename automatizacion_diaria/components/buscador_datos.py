@@ -1,46 +1,14 @@
 """Consultas y nombres públicos del buscador."""
 
 from datetime import date
-import re
 
 import pandas as pd
 import streamlit as st
 
 from components.chart_style import INT_LABEL
 from components.constants import _expand_platforms
-from components.db_helpers import _load_valid_media_map, _pooled_conn, _public_medio_label
-
-_MEDIOS_PENDIENTES_MAPA = {
-    # TODO: Conciliar en medios_validos.json estas claves exactas del buscador anterior.
-    '8Directo_',
-    'CordobaBN',
-    'EstrechoDigital',
-    'LosBarriosHoy',
-    'europapress',
-    'motrildigital',
-}
-MEDIO_SIN_NOMBRE = "Medio monitorizado"
-
-
-@st.cache_data(ttl=3600, show_spinner=False)
-def _catalogo_buscador() -> dict[str, str | None]:
-    nombres, cuentas = _load_valid_media_map()
-    alias = {k.lstrip("@").casefold(): k for k in cuentas}
-    return {
-        fuente: _public_medio_label(fuente)
-        or _public_medio_label(alias.get(fuente.lstrip("@").casefold()))
-        for fuente in sorted(nombres | cuentas.keys() | _MEDIOS_PENDIENTES_MAPA)
-    }
-
-
-@st.cache_resource(ttl=3600, show_spinner=False)
-def _patron_cuentas_medios() -> re.Pattern:
-    _, cuentas = _load_valid_media_map()
-    identificadores = {k.lstrip("@") for k in cuentas.keys() | _MEDIOS_PENDIENTES_MAPA}
-    opciones = [re.escape(k) for k in sorted(identificadores, key=lambda k: (-len(k), k))
-                if re.fullmatch(r"(?=.*\w)[\w.-]+", k)]
-    return re.compile(r"(?<![\w@])(?:" + "|".join(opciones) + r")(?!\w)", re.IGNORECASE)
-
+from components.db_helpers import _pooled_conn
+from components.medios import _catalogo_buscador
 
 def _filtros_sql(termino, plataforma, categoria, fecha_desde, fecha_hasta):
     literal = termino.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -113,7 +81,7 @@ def _load_buscador_agregados(
     where, categoria_sql, params = _filtros_sql(termino, plataforma, categoria, fecha_desde, fecha_hasta)
     medios = _catalogo_buscador()
     params.update(fuentes=list(medios), nombres=list(medios.values()),
-                  intensidades=list(INT_LABEL), medio_sin_nombre=MEDIO_SIN_NOMBRE,
+                  intensidades=list(INT_LABEL),
                   solo_posible_odio=solo_posible_odio)
     sql = f"""
         WITH medios_publicos AS (
@@ -144,7 +112,11 @@ def _load_buscador_agregados(
         ), por_semana AS (
             SELECT semana, count(*) AS n FROM seleccion WHERE semana IS NOT NULL GROUP BY semana
         ), por_medio AS (
-            SELECT COALESCE(medio, %(medio_sin_nombre)s) AS medio, plataforma, count(*) AS n
+            SELECT COALESCE(medio, CASE plataforma
+                       WHEN 'x' THEN 'Otras conversaciones en X'
+                       WHEN 'youtube' THEN 'Otras conversaciones en YouTube'
+                       ELSE 'Otras conversaciones'
+                   END) AS medio, plataforma, count(*) AS n
             FROM seleccion
             GROUP BY COALESCE(medio, source_media), medio, plataforma
         ), por_clasificacion AS (

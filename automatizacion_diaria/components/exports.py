@@ -9,6 +9,8 @@ import matplotlib.pyplot as plt
 import matplotlib.image as mpimg
 from matplotlib.backends.backend_pdf import PdfPages
 
+from components.anonimizacion import tabla_publica
+
 try:
     import plotly.io as pio
 except Exception:  # pragma: no cover
@@ -20,7 +22,7 @@ except Exception:  # pragma: no cover
 # ============================================================
 def df_to_csv_bytes(df: pd.DataFrame) -> bytes:
     """Serializa un DataFrame a CSV UTF-8 (con BOM para Excel)."""
-    return df.to_csv(index=False).encode("utf-8-sig")
+    return tabla_publica(df).to_csv(index=False).encode("utf-8-sig")
 
 
 def plotly_fig_to_png_bytes(fig) -> Tuple[Optional[bytes], Optional[str]]:

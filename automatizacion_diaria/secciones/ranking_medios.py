@@ -13,7 +13,6 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from components.anonimizacion import enmascarar_texto_ui
 from components.constants import EXCLUDED_SOURCE_MEDIA, PLATFORM_DISPLAY
 from components.db_helpers import (
     _public_medio_label, _pooled_conn,
@@ -119,7 +118,7 @@ def _prepare_ranking_df(df: pd.DataFrame) -> pd.DataFrame:
     df["pct_odio_gold"] = (df["odio_gold"] / safe_total * 100).round(1)
     df["pct_odio_any"] = (df["odio_cualquiera"] / safe_total * 100).round(1)
     df["plataforma"] = df["platform"].map(PLATFORM_DISPLAY).fillna(df["platform"])
-    df["medio"] = df["source_media"].map(_public_medio_label).map(enmascarar_texto_ui)
+    df["medio"] = df["source_media"].map(_public_medio_label)
     return df
 
 

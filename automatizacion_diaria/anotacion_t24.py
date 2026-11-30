@@ -30,7 +30,8 @@ from typing import Any, Callable, ContextManager, Dict, List, Optional, Tuple
 import pandas as pd
 import streamlit as st
 
-from components.anonimizacion import enmascarar_texto_ui, url_contexto_segura
+from components.anonimizacion import enmascarar_texto_ui, tabla_publica
+from components.medios import medio_publico
 from components.theme import marcar_scroll_mensaje, subheader_mensaje
 
 ConnFactory = Callable[[], ContextManager[Any]]
@@ -464,7 +465,7 @@ def _render_progreso(conn_factory: ConnFactory, annotator: str, es_admin: bool) 
     try:
         p = cargar_progreso(conn_factory, annotator)
     except Exception as e:  # noqa: BLE001
-        st.warning(f"No se pudo cargar el progreso: {e}")
+        st.warning(f"No se pudo cargar el progreso: {type(e).__name__}")
         return
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Mis anotaciones", p["mias"], help=f"Hoy: {p['mias_hoy']}")
@@ -481,9 +482,9 @@ def _render_avance_admin(conn_factory: ConnFactory, p: Dict[str, int]) -> None:
     """Seguimiento de la campaña por entidad/usuario (solo admin)."""
     with st.expander("📊 Avance por entidad (solo admin)", expanded=True):
         try:
-            df = cargar_avance_anotadores(conn_factory)
+            df = tabla_publica(cargar_avance_anotadores(conn_factory).rename(columns={"Usuario": "Anotador"}))
         except Exception as e:  # noqa: BLE001
-            st.caption(f"Avance no disponible: {e}")
+            st.caption(f"Avance no disponible: {type(e).__name__}")
             return
         camp = df[df["Estado"] != "Fuera de campaña"]
         total_meta = int(camp["Meta"].sum()) if not camp.empty else 0
@@ -526,27 +527,21 @@ def _render_avance_admin(conn_factory: ConnFactory, p: Dict[str, int]) -> None:
 
 def _render_mensaje(msg: pd.Series, n_cola: int) -> None:
     subheader_mensaje(f"Mensaje a anotar  ({n_cola} en cola)", "t24")
+    origen = msg.get("source_media")
+    medio = medio_publico(origen, msg.get("platform"))
     col_msg, col_meta = st.columns([3, 1])
     with col_msg:
         st.text_area(
-            "Texto del comentario", value=enmascarar_texto_ui(msg["content_original"]),
+            "Texto del comentario", value=enmascarar_texto_ui(msg["content_original"], identificadores=(origen,) if origen != medio else ()),
             height=140, disabled=True, label_visibility="collapsed",
         )
     with col_meta:
         plat = str(msg.get("platform") or "")
         st.markdown(f"**Plataforma:** {'X' if plat in ('x', 'twitter') else plat.capitalize()}")
-        # Nunca mostrar source_media en crudo: en X puede ser la cuenta del autor.
-        # Solo se muestra si es un medio de la lista maestra (mismo criterio que las otras pestañas).
-        from components.db_helpers import _public_medio_label
-        medio = _public_medio_label(msg.get("source_media"))
-        if medio:
-            st.markdown(f"**Medio monitorizado:** {medio}")
+        st.markdown(f"**Procedencia:** {medio}")
         fecha = msg.get("created_at")
         if fecha is not None and pd.notna(fecha):
             st.markdown(f"**Fecha:** {pd.to_datetime(fecha).strftime('%d/%m/%Y')}")
-        url = url_contexto_segura(msg.get("url"))
-        if url:
-            st.markdown(f"[Ver contexto original]({url})")
 
 
 def render_anotacion_t24(annotator: str, conn_factory: ConnFactory, es_admin: bool = False) -> None:
@@ -560,7 +555,7 @@ def render_anotacion_t24(annotator: str, conn_factory: ConnFactory, es_admin: bo
             st.info("La muestra T2.4 todavía no está cargada en la base (falta la migración).")
             return
     except Exception as e:  # noqa: BLE001
-        st.error(f"No se pudo conectar con la base: {e}")
+        st.error(f"No se pudo conectar con la base: {type(e).__name__}")
         return
 
     _render_guia()
@@ -589,7 +584,7 @@ def render_anotacion_t24(annotator: str, conn_factory: ConnFactory, es_admin: bo
                 conn_factory, annotator, limit=QUEUE_SIZE + len(skipped)
             )
         except Exception as e:  # noqa: BLE001
-            st.error(f"No se pudo cargar la cola: {e}")
+            st.error(f"No se pudo cargar la cola: {type(e).__name__}")
             return
     cola = _cola_visible()
 

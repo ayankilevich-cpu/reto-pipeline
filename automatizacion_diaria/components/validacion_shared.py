@@ -15,7 +15,7 @@ if str(_HERE) not in sys.path:
 
 from components.constants import CATEGORIAS_LABELS, COLORS
 from components.db_helpers import _load_vllm_yt_corrections
-from components.anonimizacion import enmascarar_texto_ui
+from components.anonimizacion import tabla_publica
 
 
 def _render_vllm_label_error_analysis(
@@ -25,7 +25,7 @@ def _render_vllm_label_error_analysis(
     file_tag: str,
 ) -> None:
     """Panel de concordancia LLM vs Humano (YouTube o X); `corrections_fn` devuelve el DataFrame."""
-    df = corrections_fn()
+    df = tabla_publica(corrections_fn())
 
     if df.empty or len(df) < 3:
         st.info(
@@ -215,7 +215,6 @@ def _render_vllm_label_error_analysis(
             "LLM Intens.", "Humano Intens.",
             "Humor", "Anotador",
         ]
-        display_df["Texto"] = display_df["Texto"].map(enmascarar_texto_ui)
         display_df["LLM Categoría"] = display_df["LLM Categoría"].map(
             lambda x: CATEGORIAS_LABELS.get(x, x) if pd.notna(x) else "—"
         )
@@ -234,7 +233,7 @@ def _render_vllm_label_error_analysis(
     else:
         few_shot_lines = []
         for _, row in df_err.iterrows():
-            txt = enmascarar_texto_ui(row["content_original"])[:500]
+            txt = str(row["content_original"] or "")[:500]
             h_clasif = row["humano_clasif"]
             h_cat = row.get("humano_categoria") or ""
             h_int = row.get("humano_intensidad") or ""

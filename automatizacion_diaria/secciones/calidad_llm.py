@@ -25,6 +25,7 @@ from components.ui import (
     _require_role,
 )
 from components.exports import render_section_exports
+from components.anonimizacion import etiquetas_anonimas
 from components.validacion_shared import _render_vllm_yt_error_analysis
 
 
@@ -168,7 +169,7 @@ def render_calidad_llm():
         "Comparación entre la clasificación del LLM y la validación humana.",
     )
 
-    annotators = load_annotators()
+    annotators = etiquetas_anonimas(load_annotators())
 
     fc_plat, fc_cat, fc_annot = st.columns([1, 1, 1])
     sel_plat = fc_plat.radio(
@@ -186,7 +187,7 @@ def render_calidad_llm():
             placeholder="Todas las categorías",
         )
         sel_annot = fc_annot.multiselect(
-            "Validador", annotators, default=[], key="cal_annot",
+            "Validador", list(annotators.values()), default=[], key="cal_annot",
             placeholder="Seleccionar…",
         )
     else:
@@ -200,7 +201,7 @@ def render_calidad_llm():
 
     df = load_calidad_llm(
         categorias=tuple(sel_cats) if sel_cats else None,
-        annotators=tuple(sel_annot) if sel_annot else None,
+        annotators=tuple(sorted(clave for clave, etiqueta in annotators.items() if etiqueta in sel_annot)) or None,
         platforms=platform_filter,
     )
     cobertura_df = load_calidad_llm_cobertura()

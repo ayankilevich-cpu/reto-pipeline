@@ -28,6 +28,7 @@ from components.ui import (
     _role_can_access_raw,
 )
 from components.exports import render_section_exports
+from components.anonimizacion import tabla_publica
 from components.db_helpers import (
     load_art510_candidates,
     load_art510_summary,
@@ -347,7 +348,7 @@ def _art510_ensure_tables():
             cur.execute(alter_ddl)
             cur.close()
     except Exception as e:
-        st.error(f"Error creando tablas Art. 510: {e}")
+        st.error(f"Error creando tablas Art. 510: {type(e).__name__}")
 
 
 def _art510_save_batch(results: list) -> int:
@@ -395,7 +396,7 @@ def _art510_save_batch(results: list) -> int:
             cur.close()
         return total_db
     except Exception as e:
-        st.warning(f"Error guardando lote: {e}")
+        st.warning(f"Error guardando lote: {type(e).__name__}")
         return 0
 
 
@@ -580,7 +581,7 @@ def _render_art510_preview(sel_platforms, sel_sources):
         "intensidad": "Intensidad",
         "motivo_etiquetado": "Motivo",
     }
-    df_display = df[display_cols].rename(columns=rename_map)
+    df_display = tabla_publica(df)[display_cols].rename(columns=rename_map)
     st.dataframe(df_display, use_container_width=True, hide_index=True, height=500)
 
     render_section_exports(
@@ -750,7 +751,7 @@ def _render_art510_preview(sel_platforms, sel_sources):
                     unsaved_buffer = []
 
         except Exception as e:
-            st.error(f"Error durante la evaluación: {type(e).__name__} — {e}")
+            st.error(f"Error durante la evaluación: {type(e).__name__}")
             if unsaved_buffer:
                 db_count = _art510_save_batch(unsaved_buffer)
                 if db_count > 0:
@@ -1006,7 +1007,7 @@ def _render_art510_full(summary, sel_platforms, sel_sources, solo_delitos):
                 "justificacion": "Justificación",
                 "confianza": "Confianza",
             }
-            df_display = df_delitos[display_cols].rename(columns=rename_map)
+            df_display = tabla_publica(df_delitos)[display_cols].rename(columns=rename_map)
             st.dataframe(df_display, use_container_width=True, hide_index=True, height=500)
 
     render_section_exports(
@@ -1120,7 +1121,7 @@ def _render_art510_full(summary, sel_platforms, sel_sources, solo_delitos):
                                 )
                             unsaved_buf = []
                 except Exception as e:
-                    st.error(f"Error: {type(e).__name__} — {e}")
+                    st.error(f"Error: {type(e).__name__}")
                     if unsaved_buf:
                         db_count = _art510_save_batch(unsaved_buf)
                         if db_count > 0:

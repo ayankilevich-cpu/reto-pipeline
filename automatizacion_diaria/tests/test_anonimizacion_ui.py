@@ -29,8 +29,8 @@ def test_handle_youtube_con_punto_y_guion():
     assert out == f"Mira {MENCION_MASCARA}, qué dices"
 
 
-def test_no_toca_emails():
-    assert enmascarar_texto_ui("escribe a info@ciedes.org") == "escribe a info@ciedes.org"
+def test_enmascara_el_usuario_de_direcciones():
+    assert enmascarar_texto_ui("escribe a contacto@example.com") == f"escribe a {MENCION_MASCARA}"
 
 
 def test_urls_con_handle_se_enmascaran():

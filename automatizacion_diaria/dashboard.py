@@ -83,6 +83,7 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+st.set_option("client.showErrorDetails", "none")
 
 _register_plotly_theme()
 
@@ -173,7 +174,7 @@ def _precalentar_cache() -> None:
             _tlog(f"warmup.{nombre}", t)
             ok += 1
         except Exception as exc:
-            _log.warning("[WARMUP] %s: %s", nombre, exc)
+            _log.warning("[WARMUP] %s: %s", nombre, type(exc).__name__)
     _tlog("warmup.TOTAL (desde inicio proceso)", _T_PROCESS_START)
     _logging.getLogger("reto.warmup").warning("[WARMUP] %d/%d loaders completados", ok, len(llamadas))
 
@@ -193,7 +194,7 @@ def _warmer_loop() -> None:
     try:
         _precalentar_cache()
     except Exception as exc:
-        _log.warning("[WARMUP] warmup inicial fallido: %s", exc)
+        _log.warning("[WARMUP] warmup inicial fallido: %s", type(exc).__name__)
     _firma_cache = _firma_ultima_corrida()
 
     while True:
@@ -210,7 +211,7 @@ def _warmer_loop() -> None:
 
             _precalentar_cache()
         except Exception as exc:
-            _log.warning("[WARMUP] iteración de warmer fallida: %s", exc)
+            _log.warning("[WARMUP] iteración de warmer fallida: %s", type(exc).__name__)
 
 
 @st.cache_resource(show_spinner=False)

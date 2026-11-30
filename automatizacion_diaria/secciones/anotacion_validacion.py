@@ -23,19 +23,26 @@ from components.constants import (
 from components.ui import _render_section_header, _require_role
 from components.db_helpers import (
     _load_vllm_yt_corrections,
-    _public_medio_label,
     _pooled_conn,
     load_art510_candidates,
     load_art510_summary,
 )
 from components.art510_shared import _render_art510_validacion_humana
-from components.anonimizacion import enmascarar_texto_ui
+from components.anonimizacion import enmascarar_texto_ui, tabla_publica
+from components.medios import medio_publico
 from components.theme import marcar_scroll_mensaje, subheader_mensaje
 from anotacion_t24 import render_anotacion_t24
 from components.validacion_shared import (
     _render_vllm_label_error_analysis,
     _render_vllm_yt_error_analysis,
 )
+
+def _texto_campo_publico(msg, campo: str) -> str:
+    origen = msg.get("source_media")
+    nombre = medio_publico(origen, msg.get("platform"))
+    privados = (origen,) if str(origen) != nombre else ()
+    return enmascarar_texto_ui(msg.get(campo), identificadores=privados)
+
 
 # ============================================================
 # CSS específico de los formularios de anotación / validación
@@ -550,7 +557,7 @@ def _ann_render_supervision_from_state(period: str) -> None:
         cols = ["Anotador", *[c for c in _SUPERVISION_COLS if c in by_annotator.columns]]
         if "Total" in by_annotator.columns:
             cols.append("Total")
-        st.dataframe(by_annotator[cols], use_container_width=True, hide_index=True)
+        st.dataframe(tabla_publica(by_annotator[cols]), use_container_width=True, hide_index=True)
     else:
         st.info("No hay anotaciones registradas en el periodo seleccionado.")
     st.caption(
@@ -1137,7 +1144,7 @@ def _save_annotation(
         st.cache_data.clear()
         return True
     except Exception as e:
-        st.error(f"Error guardando anotación: {e}")
+        st.error(f"Error guardando anotación: {type(e).__name__}")
         return False
 
 
@@ -1274,7 +1281,7 @@ def _save_v510_validation(
         st.cache_data.clear()
         return True
     except Exception as e:
-        st.error(f"Error guardando validación Art. 510: {e}")
+        st.error(f"Error guardando validación Art. 510: {type(e).__name__}")
         return False
 
 
@@ -1344,27 +1351,22 @@ def _fragment_anotacion_youtube(
     with col_msg:
         st.markdown("**Texto del comentario:**")
         st.text_area(
-            "contenido", value=enmascarar_texto_ui(msg["content_original"]),
+            "contenido", value=_texto_campo_publico(msg, "content_original"),
             height=130, disabled=True, label_visibility="collapsed",
         )
     with col_meta:
         st.markdown(
             f"**Plataforma:** {platform_label(str(msg.get('platform') or ''))}"
         )
-        _mp = _public_medio_label(msg.get("source_media"))
-        if _mp:
-            st.markdown(f"**Medio monitorizado:** {_mp}")
-        video_id = msg.get("video_id")
-        if video_id and pd.notna(video_id):
-            yt_url = f"https://www.youtube.com/watch?v={video_id}"
-            st.markdown(f"**Video:** [{video_id}]({yt_url})")
-        terms = msg.get("matched_terms") or ""
-        if terms and pd.notna(terms):
+        procedencia = medio_publico(msg.get("source_media"), msg.get("platform"))
+        st.markdown(f"**Procedencia:** {procedencia}")
+        terms = _texto_campo_publico(msg, "matched_terms")
+        if terms:
             st.markdown(f"**Términos:** `{terms}`")
         score = msg.get("relevante_score")
         if pd.notna(score):
             st.markdown(f"**Score relevancia:** {float(score):.2f}")
-        motivo = msg.get("relevante_motivo")
+        motivo = _texto_campo_publico(msg, "relevante_motivo")
         if motivo and pd.notna(motivo):
             st.markdown(f"**Motivo LLM:** _{motivo}_")
 
@@ -1624,27 +1626,24 @@ def _fragment_validacion_art510(annotator: str) -> None:
     with col_msg:
         st.markdown("**Texto del mensaje:**")
         st.text_area(
-            "contenido_510", value=enmascarar_texto_ui(msg["content_original"]),
+            "contenido_510", value=_texto_campo_publico(msg, "content_original"),
             height=150, disabled=True, label_visibility="collapsed",
         )
         plat_raw = str(msg.get("platform", ""))
         plat = platform_label(plat_raw)
-        _mp = _public_medio_label(msg.get("source_media"))
-        if _mp:
-            st.caption(f"Plataforma: **{plat}** · Medio monitorizado: **{_mp}**")
-        else:
-            st.caption(f"Plataforma: **{plat}**")
+        procedencia = medio_publico(msg.get("source_media"), plat_raw)
+        st.caption(f"Plataforma: **{plat}** · Procedencia: **{procedencia}**")
 
     with col_eval:
         st.markdown("**Evaluación del LLM:**")
         ap = msg.get("apartado_510") or "—"
         ap_label = APARTADO_LABELS.get(ap, ap)
         st.markdown(f"**Apartado:** {ap_label}")
-        st.markdown(f"**Grupo protegido:** {msg.get('grupo_protegido') or '—'}")
-        st.markdown(f"**Conducta:** {msg.get('conducta_detectada') or '—'}")
+        st.markdown(f"**Grupo protegido:** {_texto_campo_publico(msg, 'grupo_protegido') or '—'}")
+        st.markdown(f"**Conducta:** {_texto_campo_publico(msg, 'conducta_detectada') or '—'}")
         st.markdown(f"**Confianza:** {msg.get('confianza') or '—'}")
         st.markdown(f"**Fuente etiquetado:** {LABEL_SOURCE_LABELS.get(msg_label_source, msg_label_source)}")
-        just = msg.get("justificacion") or ""
+        just = _texto_campo_publico(msg, "justificacion")
         if just:
             st.markdown(f"**Justificación:** _{just}_")
 
@@ -2139,7 +2138,7 @@ def _save_vllm_yt_validation(
         st.cache_data.clear()
         return True
     except Exception as e:
-        st.error(f"Error guardando validación LLM YT: {e}")
+        st.error(f"Error guardando validación LLM YT: {type(e).__name__}")
         return False
 
 
@@ -2266,20 +2265,12 @@ def _fragment_validacion_llm_youtube(
     with col_msg:
         st.markdown("**Texto del comentario:**")
         st.text_area(
-            "contenido_vllm", value=enmascarar_texto_ui(msg["content_original"]),
+            "contenido_vllm", value=_texto_campo_publico(msg, "content_original"),
             height=140, disabled=True, label_visibility="collapsed",
         )
         plat_v = platform_label(str(msg.get("platform") or ""))
-        _mp = _public_medio_label(msg.get("source_media"))
-        video_id = msg.get("video_id")
-        vid_link = ""
-        if video_id and pd.notna(video_id):
-            yt_url = f"https://www.youtube.com/watch?v={video_id}"
-            vid_link = f" · [Video]({yt_url})"
-        if _mp:
-            st.caption(f"Plataforma: **{plat_v}** · Medio monitorizado: **{_mp}**{vid_link}")
-        else:
-            st.caption(f"Plataforma: **{plat_v}**{vid_link}")
+        procedencia = medio_publico(msg.get("source_media"), msg.get("platform"))
+        st.caption(f"Plataforma: **{plat_v}** · Procedencia: **{procedencia}**")
 
     with col_llm:
         st.markdown("**Predicción del LLM:**")
@@ -2287,7 +2278,7 @@ def _fragment_validacion_llm_youtube(
         llm_cat_raw = msg.get("categoria_odio_pred") or ""
         llm_cat = CATEGORIAS_LABELS.get(llm_cat_raw, llm_cat_raw) if llm_cat_raw else "—"
         llm_int = msg.get("intensidad_pred") or "—"
-        llm_motivo = msg.get("resumen_motivo") or ""
+        llm_motivo = _texto_campo_publico(msg, "resumen_motivo")
 
         clasif_colors = {"ODIO": "🔴", "NO_ODIO": "🟢", "DUDOSO": "🟡"}
         st.markdown(f"**Clasificación:** {clasif_colors.get(llm_clasif, '')} {llm_clasif}")
@@ -2597,7 +2588,7 @@ def _fragment_validacion_llm_x(
     with col_msg:
         st.markdown("**Texto del mensaje:**")
         st.text_area(
-            "contenido_vllm_x", value=enmascarar_texto_ui(msg["content_original"]),
+            "contenido_vllm_x", value=_texto_campo_publico(msg, "content_original"),
             height=140, disabled=True, label_visibility="collapsed",
         )
 
@@ -2607,7 +2598,7 @@ def _fragment_validacion_llm_x(
         llm_cat_raw = msg.get("categoria_odio_pred") or ""
         llm_cat = CATEGORIAS_LABELS.get(llm_cat_raw, llm_cat_raw) if llm_cat_raw else "—"
         llm_int = msg.get("intensidad_pred") or "—"
-        llm_motivo = msg.get("resumen_motivo") or ""
+        llm_motivo = _texto_campo_publico(msg, "resumen_motivo")
 
         clasif_colors = {"ODIO": "🔴", "NO_ODIO": "🟢", "DUDOSO": "🟡"}
         st.markdown(f"**Clasificación:** {clasif_colors.get(llm_clasif, '')} {llm_clasif}")
@@ -2823,20 +2814,17 @@ def render_anotacion():
     user_role = st.session_state.get("user_role")
 
     if user_role == "admin":
-        annotator = st.text_input(
-            "Nombre / ID de anotador",
-            value=st.session_state.get("annotator_id", session_user),
-            placeholder="Ej: CIEDES, Anotador1...",
-            key="ann_id_input",
-            help="Admin: podés cambiar el ID para anotar en nombre de otro anotador.",
-        )
-        if annotator:
-            st.session_state["annotator_id"] = annotator.strip()
+        alternativo = st.text_input(
+            "ID de anotador (oculto)", type="password",
+            key="ann_id_privado",
+            help="Introduce un ID alternativo para anotar en nombre de otra persona.",
+        ).strip()
+        annotator = alternativo or st.session_state.get("annotator_id") or session_user
+        st.session_state["annotator_id"] = annotator
     else:
-        # Editor: annotator_id fijo al usuario de sesión (no editable)
         annotator = session_user
         st.session_state["annotator_id"] = session_user
-        st.caption(f"Anotando como: **{session_user}**")
+        st.caption("La autoría se registra con la sesión autenticada.")
 
     if not annotator.strip():
         st.info("No se pudo determinar tu ID de anotador. Iniciá sesión nuevamente.")

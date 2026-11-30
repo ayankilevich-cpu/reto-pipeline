@@ -89,7 +89,6 @@ def _clear_kpi_session_state() -> None:
 # ============================================================
 def render_sidebar():
     role = st.session_state.get("user_role", "admin")
-    user_name = st.session_state.get("user_name", "")
 
     logo_path = _reto_asset_file("logo_reto.png")
     if logo_path is not None:
@@ -99,7 +98,7 @@ def render_sidebar():
     st.sidebar.caption("Red de Tolerancia contra los delitos de odio")
 
     st.sidebar.markdown(
-        f"**{user_name}** · {_ROLE_DISPLAY.get(role, role)}"
+        f"**{_ROLE_DISPLAY.get(role, 'Visualización')}**"
     )
 
     def _do_logout():

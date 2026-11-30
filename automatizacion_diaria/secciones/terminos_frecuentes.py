@@ -24,9 +24,11 @@ from components.chart_style import (
     INK, MUTED, NAVY, SUBTLE, encabezado_grafico, fmt_int, fmt_pct, fmt_proporcion, kpi_tarjetas, nota_fuente,
 )
 from components.constants import CATEGORIAS_LABELS, _expand_platforms, platform_label
-from components.db_helpers import _pooled_conn, _public_medio_label, load_filter_options
+from components.db_helpers import _pooled_conn, load_filter_options
 from components.exports import render_descargas_menu
 from components.terminos_familias import FAMILIAS, agrupar_variantes, etiqueta, familia_de, ocultar_menciones
+from components.medios import fuentes_de_medios
+from components.ui import selector_medios
 from components.ui import _render_section_header, _role_can_access_raw
 
 try:
@@ -480,21 +482,13 @@ def render_terminos():
         )
 
     opts = load_filter_options(_role_can_access_raw())
-    medios_por_nombre = {}
-    for medio in opts["medios"]:
-        nombre = ocultar_menciones(_public_medio_label(medio) or MENCION_MASCARA)
-        medios_por_nombre.setdefault(nombre, []).append(medio)
-
     fc1, fc2, fc3, fc4, fc5 = st.columns([1, 1, 1, 1.4, 0.7], vertical_alignment="bottom")
     sel_platforms = fc1.multiselect(
         "Plataforma", opts["platforms"], default=[], key="term_plat",
         format_func=lambda p: ocultar_menciones(platform_label(p)),
         placeholder="Todas las plataformas",
     )
-    sel_medios = fc2.multiselect(
-        "Medio", sorted(medios_por_nombre), default=[], key="term_med",
-        placeholder="Todos los medios",
-    )
+    sel_medios = selector_medios(fc2, opts, key="term_med")
     sel_cats = fc3.multiselect(
         "Categoría de odio",
         options=list(CATEGORIAS_LABELS),
@@ -525,7 +519,7 @@ def render_terminos():
 
     filtros = filtros_terminos(
         plataformas=sel_platforms,
-        medios=(medio for nombre in sel_medios for medio in medios_por_nombre[nombre]),
+        medios=fuentes_de_medios(opts, sel_medios) or (),
         categorias=sel_cats,
         solo_candidatos=solo_candidatos,
         ultimas_horas=_PERIODO_OPTIONS[periodo],

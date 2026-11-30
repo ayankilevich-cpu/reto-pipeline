@@ -19,6 +19,9 @@ from components.constants import (
     _expand_platforms,
     platform_label,
 )
+from components.medios import fuentes_de_medios, medio_publico
+from components.anonimizacion import enmascarar_texto_ui
+from components.ui import selector_medios
 from components.ui import (
     _anonimizar_texto_mensaje,
     _is_viewer,
@@ -31,7 +34,7 @@ from components.chart_style import (
     encabezado_grafico, fmt_int, fmt_pct, kpi_tarjetas, linea_actividad, nota_fuente, tarjeta,
 )
 from components.db_helpers import (
-    _public_medio_label, load_filter_options, _pooled_conn,
+    load_filter_options, _pooled_conn,
     fecha_fin_clasificacion_yt, load_youtube_recorrido,
 )
 
@@ -205,10 +208,10 @@ def load_resultado_clasificacion(
     return df, int(prec["revisados"] or 0), int(prec["confirmados"] or 0)
 
 
-def _render_resultado_clasificacion(sel_medios):
+def _render_resultado_clasificacion(medios):
     df_res, n_rev, n_conf = load_resultado_clasificacion(
         platforms=_SOLO_X,
-        medios=tuple(sel_medios) if sel_medios else None,
+        medios=medios,
     )
     if df_res.empty:
         st.info("Sin resultados de clasificación para los filtros seleccionados.")
@@ -357,23 +360,20 @@ def load_muestra_ultima_corrida_llm(limit: int = 20) -> Tuple[pd.DataFrame, Opti
 def _render_one_muestra_card(row) -> None:
     """Una sola tarjeta de mensaje (fila Series o dict-like)."""
     plat = platform_label(str(row.get("platform") or ""))
-    medio_pub = _public_medio_label(row.get("source_media"))
+    origen = row.get("source_media")
+    medio_pub = medio_publico(origen, row.get("platform"))
+    privado = (origen,) if medio_pub != origen else ()
     clasif = (row.get("clasificacion_principal") or "—").strip()
     raw_cat = (row.get("categoria_odio_pred") or "").strip()
     cat_label = CATEGORIAS_LABELS.get(raw_cat, raw_cat or "—")
     intens = (row.get("intensidad_pred") or "").strip() or "—"
-    motivo = (row.get("resumen_motivo") or "").strip()
-    texto = _anonimizar_texto_mensaje(str(row.get("content_original") or "").strip())
+    motivo = enmascarar_texto_ui(row.get("resumen_motivo"), identificadores=privado).strip()
+    texto = _anonimizar_texto_mensaje(row.get("content_original"), identificadores=privado)
     if len(texto) > 4000:
         texto = texto[:4000] + "…"
 
     with st.container(border=True):
-        if medio_pub:
-            st.markdown(
-                f"**Plataforma:** {plat} · **Medio monitorizado:** {medio_pub}"
-            )
-        else:
-            st.markdown(f"**Plataforma:** {plat}")
+        st.markdown(f"**Plataforma:** {plat} · **Procedencia:** {medio_pub}")
         st.markdown(
             f"**Clasificación:** `{clasif}` · **Categoría:** {cat_label} · "
             f"**Intensidad:** `{intens}`"
@@ -488,10 +488,8 @@ def render_categorias():
     opts = load_filter_options(_role_can_access_raw())
 
     fc1, fc2 = st.columns(2)
-    sel_medios = fc1.multiselect(
-        "Medio", opts["medios"], default=[], key="cat_med",
-        placeholder="Todos los medios",
-    )
+    sel_medios = selector_medios(fc1, opts, key="cat_med")
+    medios = fuentes_de_medios(opts, sel_medios)
     sel_intensidades = fc2.multiselect(
         "Intensidad", opts["intensidades"], default=[], key="cat_int",
         placeholder="Todas",
@@ -499,14 +497,14 @@ def render_categorias():
 
     df = load_categorias(
         platforms=_SOLO_X,
-        medios=tuple(sel_medios) if sel_medios else None,
+        medios=medios,
         intensidades=tuple(sel_intensidades) if sel_intensidades else None,
     )
 
     col_res, col_cat = st.columns([5, 7])
     with col_res:
         with tarjeta():
-            fig_res = _render_resultado_clasificacion(sel_medios)
+            fig_res = _render_resultado_clasificacion(medios)
 
     if df.empty:
         with col_cat:
@@ -554,7 +552,7 @@ def render_categorias():
         )
         df_int = load_intensidad_por_categoria(
             platforms=_SOLO_X,
-            medios=tuple(sel_medios) if sel_medios else None,
+            medios=medios,
             categorias=tuple(sel_cats_int) if sel_cats_int else None,
         )
         if df_int.empty:
