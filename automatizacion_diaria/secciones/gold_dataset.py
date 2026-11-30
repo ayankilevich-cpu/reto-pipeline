@@ -12,16 +12,10 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from components.constants import (
-    CATEGORIAS_LABELS,
-    CAT_COLOR_MAP,
-    COLORS,
-    DELITOS_COLORS,
-    PLATFORM_COLORS,
-    SEMANTIC_COLORS,
-)
-from components.ui import _render_section_header, _apply_horizontal_bar_labels, _is_viewer
-from components.exports import render_descargas_menu, render_section_exports
+from components.constants import CATEGORIAS_LABELS
+from components.ui import _render_section_header, _is_viewer
+from components.exports import render_descargas_menu
+from components.aviso_criterio import render_aviso_cambio_criterio
 from components.chart_style import (
     INK, INT_COLOR, INT_LABEL, MUTED, NAVY,
     encabezado_grafico, fmt_int, fmt_pct, fmt_proporcion, kpi_tarjetas, nota_fuente,
@@ -30,12 +24,15 @@ from components.db_helpers import load_gold_full
 from components.anonimizacion import tabla_publica
 
 
+def _grafico_tecnico(fig, ejes=("x",)):
+    for eje in ejes:
+        fig.update_layout({f"{eje}axis_type": "category"})
+    fig.update_layout(separators=",.", font_color=INK)
+    st.plotly_chart(fig, use_container_width=True, theme=None)
+
+
 def render_gold_dataset():
     """Sección de análisis del dataset gold (LLM + validación humana)."""
-    _render_section_header(
-        "Dataset Gold",
-        "Evaluación del etiquetado: muestras validadas manualmente frente al LLM y métricas de concordancia.",
-    )
     df = tabla_publica(load_gold_full())
 
     if df.empty:
@@ -44,11 +41,11 @@ def render_gold_dataset():
 
     total_samples = len(df)
     plat_counts = df["platform_label"].value_counts().to_dict()
-    plat_summary = ", ".join(f"{v:,} {k}" for k, v in plat_counts.items())
-    st.caption(f"{total_samples:,} mensajes validados manualmente por anotadores humanos ({plat_summary})")
+    plat_summary = ", ".join(f"{fmt_int(v)} de {k}" for k, v in plat_counts.items())
+    st.caption(f"{fmt_int(total_samples)} mensajes validados manualmente por anotadores humanos ({plat_summary})")
 
     # ── Filtros ──
-    st.markdown("### Filtros")
+    encabezado_grafico("Filtros")
     role = st.session_state.get("user_role", "admin")
     platforms = sorted(df["platform_label"].dropna().unique())
     splits = sorted(df["split"].dropna().unique())
@@ -60,11 +57,11 @@ def render_gold_dataset():
         with col_f0:
             sel_platforms = st.multiselect("Plataforma", platforms, default=platforms, key="gold_plat", placeholder="Todas las plataformas")
         with col_f1:
-            sel_splits = st.multiselect("Split", splits, default=splits, key="gold_split", placeholder="Seleccionar…")
+            sel_splits = st.multiselect("Partición", splits, default=splits, key="gold_split", placeholder="Seleccionar…")
         with col_f2:
             sel_annotators = st.multiselect("Anotador", annotators, default=annotators, key="gold_annot", placeholder="Seleccionar…")
         with col_f3:
-            sel_labels = st.multiselect("Label final", labels, default=labels, key="gold_label", placeholder="Seleccionar…")
+            sel_labels = st.multiselect("Etiqueta final", labels, default=labels, key="gold_label", placeholder="Seleccionar…")
     elif role == "editor":
         col_f0, col_f1, col_f2 = st.columns(3)
         with col_f0:
@@ -72,14 +69,14 @@ def render_gold_dataset():
         with col_f1:
             sel_annotators = st.multiselect("Anotador", annotators, default=annotators, key="gold_annot", placeholder="Seleccionar…")
         with col_f2:
-            sel_labels = st.multiselect("Label final", labels, default=labels, key="gold_label", placeholder="Seleccionar…")
+            sel_labels = st.multiselect("Etiqueta final", labels, default=labels, key="gold_label", placeholder="Seleccionar…")
         sel_splits = splits
     else:
         col_f0, col_f1 = st.columns(2)
         with col_f0:
             sel_platforms = st.multiselect("Plataforma", platforms, default=platforms, key="gold_plat", placeholder="Todas las plataformas")
         with col_f1:
-            sel_labels = st.multiselect("Label final", labels, default=labels, key="gold_label", placeholder="Seleccionar…")
+            sel_labels = st.multiselect("Etiqueta final", labels, default=labels, key="gold_label", placeholder="Seleccionar…")
         sel_splits = splits
         sel_annotators = annotators
 
@@ -95,81 +92,21 @@ def render_gold_dataset():
     ]
 
     # ── 1. KPIs ──
-    st.markdown("---")
-    st.markdown("### Indicadores clave")
+    encabezado_grafico("Indicadores clave")
 
     total = len(df_f)
     n_odio = (df_f["y_odio_bin"] == 1).sum()
-    n_no_odio = (df_f["y_odio_final"] == "No Odio").sum()
-    n_dudoso = (df_f["y_odio_final"] == "Dudoso").sum()
     concordancia = df_f["coincide_con_llm"].mean() * 100 if df_f["coincide_con_llm"].notna().any() else 0
     pct_corr_odio = pd.to_numeric(df_f["corrigio_odio"], errors="coerce").mean() * 100
     pct_corr_cat = pd.to_numeric(df_f["corrigio_categoria"], errors="coerce").mean() * 100
 
-    odio_display = f"{n_odio:,} ({n_odio/total*100:.0f}%)" if total else "0"
-    st.markdown(f"""
-<style>
-.metric-grid {{
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-    gap: 16px;
-    margin-bottom: 24px;
-}}
-.metric-card {{
-    background-color: #1B3A6B;
-    border-radius: 12px;
-    padding: 20px;
-    box-shadow: 0 4px 12px rgba(0,0,0,0.15);
-    color: white;
-    text-align: center;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-}}
-.metric-card .label {{
-    font-size: 13px;
-    font-weight: 400;
-    opacity: 0.85;
-    margin-bottom: 8px;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-}}
-.metric-card .value {{
-    font-size: 28px;
-    font-weight: 700;
-    line-height: 1;
-}}
-.metric-card .sub {{
-    font-size: 12px;
-    opacity: 0.7;
-    margin-top: 6px;
-}}
-</style>
-
-<div class="metric-grid">
-  <div class="metric-card">
-    <div class="label">Total muestras</div>
-    <div class="value">{total:,}</div>
-  </div>
-  <div class="metric-card">
-    <div class="label">Odio</div>
-    <div class="value">{odio_display}</div>
-  </div>
-  <div class="metric-card">
-    <div class="label">Concordancia LLM</div>
-    <div class="value">{concordancia:.1f}%</div>
-  </div>
-  <div class="metric-card">
-    <div class="label">Corrección odio</div>
-    <div class="value">{pct_corr_odio:.1f}%</div>
-  </div>
-  <div class="metric-card">
-    <div class="label">Corrección categoría</div>
-    <div class="value">{pct_corr_cat:.1f}%</div>
-  </div>
-</div>
-""", unsafe_allow_html=True)
+    kpi_tarjetas([
+        ("Mensajes en la selección", fmt_int(total), None),
+        ("Odio", fmt_int(n_odio), fmt_pct(n_odio / total * 100) if total else None),
+        ("Concordancia con la IA", fmt_pct(concordancia), None),
+        ("Corrección de odio", fmt_pct(pct_corr_odio) if pd.notna(pct_corr_odio) else "—", None),
+        ("Corrección de categoría", fmt_pct(pct_corr_cat) if pd.notna(pct_corr_cat) else "—", None),
+    ], value_colors=[NAVY, "#A32D2D"], color_detalle=MUTED)
 
     # ── 1b. Comparativa por plataforma ──
     if len(sel_platforms) > 1:
@@ -191,32 +128,33 @@ def render_gold_dataset():
                 plat_summary_df, x="platform_label", y="total",
                 color="platform_label",
                 color_discrete_map={
-                    "X": PLATFORM_COLORS["X"],
-                    "YouTube": PLATFORM_COLORS["YouTube"],
+                    "X": NAVY,
+                    "YouTube": "#8AA4BF",
                 },
                 title="Muestras por plataforma",
                 text="total",
             )
             fig_plat.update_layout(height=300, showlegend=False, xaxis_title="")
-            st.plotly_chart(fig_plat, use_container_width=True, theme=None)
+            fig_plat.update_traces(texttemplate="%{y:,.0f}", textposition="outside")
+            _grafico_tecnico(fig_plat)
 
         with col_p2:
             fig_plat_odio = px.bar(
                 plat_summary_df, x="platform_label", y="% Odio",
                 color="platform_label",
                 color_discrete_map={
-                    "X": PLATFORM_COLORS["X"],
-                    "YouTube": PLATFORM_COLORS["YouTube"],
+                    "X": NAVY,
+                    "YouTube": "#8AA4BF",
                 },
                 title="% Odio por plataforma",
                 text="% Odio",
             )
             fig_plat_odio.update_layout(height=300, showlegend=False, xaxis_title="")
-            st.plotly_chart(fig_plat_odio, use_container_width=True, theme=None)
+            fig_plat_odio.update_traces(texttemplate="%{y:.1f} %", textposition="outside")
+            _grafico_tecnico(fig_plat_odio)
 
-    # ── 2. Distribución del label final ──
-    st.markdown("---")
-    st.markdown("### Distribución del label final")
+    # ── 2. Distribución del etiqueta final ──
+    encabezado_grafico("Distribución de la etiqueta final")
 
     col_pie1, col_pie2 = st.columns(2)
 
@@ -226,11 +164,11 @@ def render_gold_dataset():
         fig_odio = px.pie(
             odio_counts, names="Label", values="Cantidad",
             color="Label",
-            color_discrete_map=SEMANTIC_COLORS,
-            title="Distribución de Odio / No Odio / Dudusos sobre LLM",
+            color_discrete_map={"Odio": "#A32D2D", "No Odio": "#D5DEE8", "Dudoso": "#E8C27A"},
+            title="Distribución de Odio / No Odio / Dudosos",
         )
         fig_odio.update_layout(height=350)
-        st.plotly_chart(fig_odio, use_container_width=True, theme=None)
+        _grafico_tecnico(fig_odio, ejes=())
 
     with col_pie2:
         cat_counts = df_f["y_categoria_final"].dropna().value_counts().reset_index()
@@ -241,20 +179,19 @@ def render_gold_dataset():
         cat_counts = cat_counts.sort_values("Cantidad", ascending=True)
         fig_cat = px.bar(
             cat_counts, x="Cantidad", y="Categoría", orientation="h",
-            color="Categoría", color_discrete_map=CAT_COLOR_MAP,
+            color_discrete_sequence=[NAVY],
             labels={"Cantidad": "Mensajes", "Categoría": ""},
-            title="Categorías de odio (label final)",
+            title="Categorías de odio (etiqueta final)",
             text_auto=True,
         )
         fig_cat.update_layout(
-            showlegend=False, height=400, yaxis=dict(autorange="reversed"),
+            showlegend=False, height=400, yaxis=dict(autorange="reversed", type="category"),
         )
-        _apply_horizontal_bar_labels(fig_cat)
-        st.plotly_chart(fig_cat, use_container_width=True, theme=None)
+        fig_cat.update_traces(text=[fmt_int(n) for n in cat_counts["Cantidad"]], texttemplate="%{text}", textposition="outside", cliponaxis=False)
+        _grafico_tecnico(fig_cat, ejes=("y",))
 
     # ── 3. Distribución de intensidad ──
-    st.markdown("---")
-    st.markdown("### Distribución de intensidad (solo casos de odio)")
+    encabezado_grafico("Distribución de intensidad (solo casos de odio)")
 
     df_odio = df_f[df_f["y_odio_bin"] == 1].copy()
 
@@ -271,14 +208,14 @@ def render_gold_dataset():
                 int_counts, x="Intensidad", y="Cantidad",
                 color="Intensidad",
                 color_discrete_map={
-                    "1 — Leve": "#F39C12",
-                    "2 — Ofensivo": "#E67E22",
-                    "3 — Hostil": "#E74C3C",
+                    "1 — Leve": INT_COLOR["1"],
+                    "2 — Ofensivo": INT_COLOR["2"],
+                    "3 — Hostil": INT_COLOR["3"],
                 },
                 title="Intensidad del odio",
             )
             fig_int.update_layout(height=350, showlegend=False)
-            st.plotly_chart(fig_int, use_container_width=True, theme=None)
+            _grafico_tecnico(fig_int)
 
         with col_int2:
             # Intensidad por categoría
@@ -298,14 +235,14 @@ def render_gold_dataset():
                 int_cat, x="Categoría", y="Cantidad", color="Intensidad",
                 barmode="stack",
                 color_discrete_map={
-                    "1 — Leve": "#F39C12",
-                    "2 — Ofensivo": "#E67E22",
-                    "3 — Hostil": "#E74C3C",
+                    "1 — Leve": INT_COLOR["1"],
+                    "2 — Ofensivo": INT_COLOR["2"],
+                    "3 — Hostil": INT_COLOR["3"],
                 },
                 title="Intensidad por categoría",
             )
             fig_int_cat.update_layout(height=350, xaxis_tickangle=-30)
-            st.plotly_chart(fig_int_cat, use_container_width=True, theme=None)
+            _grafico_tecnico(fig_int_cat)
 
         df_cat_int = df_odio.dropna(
             subset=["y_categoria_final", "y_intensidad_final"]
@@ -323,23 +260,21 @@ def render_gold_dataset():
             avg_int_gold.columns = ["Categoría", "Intensidad promedio"]
             fig_avg_gold = px.bar(
                 avg_int_gold, x="Intensidad promedio", y="Categoría", orientation="h",
-                color="Intensidad promedio",
-                color_continuous_scale=[[0, "#FBD38D"], [0.5, "#F59E0B"], [1, "#C0392B"]],
+                color_discrete_sequence=[NAVY],
                 title="Intensidad promedio por categoría de odio",
                 text_auto=".2f",
             )
             fig_avg_gold.update_layout(
-                height=380, yaxis=dict(autorange="reversed"),
-                coloraxis_colorbar=dict(title="Intensidad"),
+                height=380, yaxis=dict(autorange="reversed", type="category"),
             )
-            _apply_horizontal_bar_labels(fig_avg_gold)
-            st.plotly_chart(fig_avg_gold, use_container_width=True, theme=None)
+            fig_avg_gold.update_traces(texttemplate="%{x:.2f}", textposition="outside", cliponaxis=False)
+            _grafico_tecnico(fig_avg_gold, ejes=("y",))
     else:
         st.info("No hay casos de odio en la selección actual.")
 
     # ── 4. Concordancia LLM vs Humano ──
-    st.markdown("---")
-    st.markdown("### Concordancia LLM vs Humano")
+    encabezado_grafico("Concordancia entre la IA y la validación humana")
+    render_aviso_cambio_criterio()
 
     col_c1, col_c2 = st.columns(2)
 
@@ -358,18 +293,18 @@ def render_gold_dataset():
         fig_corr = go.Figure()
         fig_corr.add_trace(go.Bar(
             x=correction_data["Aspecto"], y=correction_data["% Coincide"],
-            name="Coincide", marker_color=COLORS["success"],
+            name="Coincide", marker_color="#8AA4BF",
         ))
         fig_corr.add_trace(go.Bar(
             x=correction_data["Aspecto"], y=correction_data["% Corregido"],
-            name="Corregido", marker_color=COLORS["danger"],
+            name="Corregido", marker_color=NAVY,
         ))
         fig_corr.update_layout(
             barmode="stack", title="Tasa de corrección humana",
             yaxis_title="%", height=380,
             legend=dict(orientation="h", yanchor="bottom", y=-0.25),
         )
-        st.plotly_chart(fig_corr, use_container_width=True, theme=None)
+        _grafico_tecnico(fig_corr)
 
     with col_c2:
         # Matriz de confusión: LLM vs Humano (clasificación principal)
@@ -390,8 +325,8 @@ def render_gold_dataset():
                 x=ct.columns.tolist(),
                 y=ct.index.tolist(),
                 text=ct.values,
-                texttemplate="%{text}",
-                colorscale="RdYlGn_r",
+                texttemplate="%{z:,.0f}",
+                colorscale=[[0, "#F7FAFD"], [1, NAVY]],
                 showscale=True,
             ))
             fig_cm.update_layout(
@@ -400,13 +335,12 @@ def render_gold_dataset():
                 yaxis_title="LLM (predicción)",
                 height=380,
             )
-            st.plotly_chart(fig_cm, use_container_width=True, theme=None)
+            _grafico_tecnico(fig_cm, ejes=("x", "y"))
         else:
             st.info("No hay datos para la matriz de confusión.")
 
     # ── 5. Correcciones por categoría ──
-    st.markdown("---")
-    st.markdown("### Correcciones por categoría de odio")
+    encabezado_grafico("Correcciones por categoría de odio")
 
     df_odio_corr = df_f[df_f["y_odio_bin"] == 1].dropna(subset=["y_categoria_final"]).copy()
     if not df_odio_corr.empty:
@@ -436,15 +370,14 @@ def render_gold_dataset():
         fig_corr_cat = px.bar(
             corr_melted, x="Categoría", y="%", color="Tipo de corrección",
             barmode="group",
-            color_discrete_sequence=[COLORS["danger"], COLORS["warning"], COLORS["accent"]],
+            color_discrete_sequence=[NAVY, "#8AA4BF", "#4F6D8C"],
             title="% de correcciones humanas por categoría",
         )
         fig_corr_cat.update_layout(height=420, xaxis_tickangle=-25)
-        st.plotly_chart(fig_corr_cat, use_container_width=True, theme=None)
+        _grafico_tecnico(fig_corr_cat)
 
     # ── 6. Análisis por anotador ──
-    st.markdown("---")
-    st.markdown("### Análisis por anotador")
+    encabezado_grafico("Análisis por anotador")
 
     col_a1, col_a2 = st.columns(2)
 
@@ -453,12 +386,11 @@ def render_gold_dataset():
         annot_counts.columns = ["Anotador", "Mensajes"]
         fig_annot = px.bar(
             annot_counts, x="Anotador", y="Mensajes",
-            color="Anotador",
-            color_discrete_sequence=DELITOS_COLORS,
+            color_discrete_sequence=[NAVY],
             title="Mensajes por anotador",
         )
         fig_annot.update_layout(height=350, showlegend=False)
-        st.plotly_chart(fig_annot, use_container_width=True, theme=None)
+        _grafico_tecnico(fig_annot)
 
     with col_a2:
         # Tasa de corrección por anotador
@@ -474,16 +406,14 @@ def render_gold_dataset():
 
         fig_corr_annot = px.bar(
             corr_annot, x="annotator_id", y="% Corrigió odio",
-            color="annotator_id",
-            color_discrete_sequence=DELITOS_COLORS,
+            color_discrete_sequence=[NAVY],
             title="% de veces que corrigió al LLM (clasif. odio)",
         )
         fig_corr_annot.update_layout(height=350, showlegend=False, xaxis_title="Anotador")
-        st.plotly_chart(fig_corr_annot, use_container_width=True, theme=None)
+        _grafico_tecnico(fig_corr_annot)
 
     # ── 7. Label source & Split ──
-    st.markdown("---")
-    st.markdown("### Origen del label y split")
+    encabezado_grafico("Origen de la etiqueta y partición")
 
     col_s1, col_s2 = st.columns(2)
 
@@ -497,64 +427,61 @@ def render_gold_dataset():
         }).fillna(source_counts["Origen"])
         fig_source = px.pie(
             source_counts, names="Origen", values="Cantidad",
-            color_discrete_sequence=[COLORS["accent"], COLORS["warning"]],
-            title="Origen del label final",
+            color_discrete_sequence=[NAVY, "#8AA4BF", "#4F6D8C"],
+            title="Origen de la etiqueta final",
         )
         fig_source.update_layout(height=350)
-        st.plotly_chart(fig_source, use_container_width=True, theme=None)
+        _grafico_tecnico(fig_source, ejes=())
 
     with col_s2:
         split_counts = df_f["split"].value_counts().reset_index()
-        split_counts.columns = ["Split", "Cantidad"]
+        split_counts.columns = ["Partición", "Cantidad"]
         fig_split = px.pie(
-            split_counts, names="Split", values="Cantidad",
-            color_discrete_map={"TRAIN": COLORS["primary"], "TEST": COLORS["success"]},
-            title="Distribución Train / Test",
+            split_counts, names="Partición", values="Cantidad",
+            color_discrete_map={"TRAIN": NAVY, "TEST": "#8AA4BF"},
+            title="Partición de entrenamiento y prueba",
         )
         fig_split.update_layout(height=350)
-        st.plotly_chart(fig_split, use_container_width=True, theme=None)
+        _grafico_tecnico(fig_split, ejes=())
 
     # ── 8. Tabla detalle ──
-    st.markdown("---")
-    with st.expander("Tabla de datos completa"):
-        display_cols = [
-            "platform_label", "message_uuid", "y_odio_final", "y_categoria_final",
-            "y_intensidad_final",
-            "llm_clasif", "llm_categoria", "llm_intensidad",
-            "corrigio_odio", "corrigio_categoria", "corrigio_intensidad",
-            "annotator_id", "label_source", "split",
-        ]
-        st.dataframe(
-            df_f[display_cols].rename(columns={
-                "platform_label": "Plataforma",
-                "y_odio_final": "Label final",
-                "y_categoria_final": "Categoría final",
-                "y_intensidad_final": "Intensidad final",
-                "llm_clasif": "LLM clasif.",
-                "llm_categoria": "LLM categoría",
-                "llm_intensidad": "LLM intensidad",
-                "corrigio_odio": "Corr. odio",
-                "corrigio_categoria": "Corr. cat.",
-                "corrigio_intensidad": "Corr. int.",
-                "annotator_id": "Anotador",
-                "label_source": "Origen",
-                "split": "Split",
-            }),
-            use_container_width=True,
-            hide_index=True,
-            height=400,
-        )
+    encabezado_grafico("Tabla de datos completa")
+    display_cols = [
+        "platform_label", "message_uuid", "y_odio_final", "y_categoria_final",
+        "y_intensidad_final",
+        "llm_clasif", "llm_categoria", "llm_intensidad",
+        "corrigio_odio", "corrigio_categoria", "corrigio_intensidad",
+        "annotator_id", "label_source", "split",
+    ]
+    detalle = df_f[display_cols].rename(columns={
+        "platform_label": "Plataforma",
+        "message_uuid": "ID del mensaje",
+        "y_odio_final": "Etiqueta final",
+        "y_categoria_final": "Categoría final",
+        "y_intensidad_final": "Intensidad final",
+        "llm_clasif": "LLM clasif.",
+        "llm_categoria": "LLM categoría",
+        "llm_intensidad": "LLM intensidad",
+        "corrigio_odio": "Corr. odio",
+        "corrigio_categoria": "Corr. cat.",
+        "corrigio_intensidad": "Corr. int.",
+        "annotator_id": "Anotador",
+        "label_source": "Origen",
+        "split": "Partición",
+    })
+    tabla = detalle.copy()
+    for campo in ("Intensidad final", "LLM intensidad"):
+        tabla[campo] = tabla[campo].map(lambda n: fmt_int(n) if pd.notna(n) else "—")
+    st.dataframe(tabla, use_container_width=True, hide_index=True, height=400)
 
-    render_section_exports(
+    render_descargas_menu(
         section_key="dataset_gold",
         section_title="Dataset Gold",
         csv_items=[
-            ("gold_filtrado", df_f if "df_f" in locals() else pd.DataFrame()),
-            ("dudosos_pendientes", df_dudosos if "df_dudosos" in locals() else pd.DataFrame()),
-            ("resumen_plataforma", plat_summary_df if "plat_summary_df" in locals() else pd.DataFrame()),
-            ("correcciones_categoria", corr_by_cat if "corr_by_cat" in locals() else pd.DataFrame()),
-            ("correcciones_anotador", corr_annot if "corr_annot" in locals() else pd.DataFrame()),
-            ("resumen_anual", summary.reset_index() if "summary" in locals() else pd.DataFrame()),
+            ("gold_filtrado", detalle),
+            ("resumen_plataforma", locals().get("plat_summary_df")),
+            ("correcciones_categoria", locals().get("corr_by_cat")),
+            ("correcciones_anotador", locals().get("corr_annot")),
         ],
         fig_items=[
             {"title": "Muestras por plataforma", "fig": fig_plat if "fig_plat" in locals() else None, "kind": "plotly"},
@@ -568,9 +495,10 @@ def render_gold_dataset():
             {"title": "Correcciones por categoría", "fig": fig_corr_cat if "fig_corr_cat" in locals() else None, "kind": "plotly"},
             {"title": "Mensajes por anotador", "fig": fig_annot if "fig_annot" in locals() else None, "kind": "plotly"},
             {"title": "Corrección por anotador", "fig": fig_corr_annot if "fig_corr_annot" in locals() else None, "kind": "plotly"},
-            {"title": "Origen del label", "fig": fig_source if "fig_source" in locals() else None, "kind": "plotly"},
-            {"title": "Distribución train/test", "fig": fig_split if "fig_split" in locals() else None, "kind": "plotly"},
+            {"title": "Origen de la etiqueta", "fig": fig_source if "fig_source" in locals() else None, "kind": "plotly"},
+            {"title": "Partición de entrenamiento y prueba", "fig": fig_split if "fig_split" in locals() else None, "kind": "plotly"},
         ],
+        bajo_demanda=True,
     )
 
 
@@ -792,8 +720,7 @@ def render_dataset_validado_guest() -> None:
 
 
 def render_gold_dataset_router() -> None:
-    """Despacha a la vista simplificada para el perfil visualizador, o a la completa para el resto."""
-    if _is_viewer():
-        render_dataset_validado_guest()
-    else:
-        render_gold_dataset()
+    render_dataset_validado_guest()
+    if not _is_viewer():
+        with st.expander("Análisis técnico (administración)"):
+            render_gold_dataset()
