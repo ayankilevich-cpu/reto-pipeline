@@ -31,7 +31,6 @@ TERMINO_FAMILIA = {
     "asesinos": "criminalizacion", "guerra": "criminalizacion", "ladron": "criminalizacion",
     "corrupcion": "criminalizacion", "carcel": "criminalizacion", "ilegal": "criminalizacion",
     "corrupto": "criminalizacion",
-    "verguenza": "otros",
 }
 
 VARIANTES = {
@@ -55,8 +54,6 @@ VARIANTES = {
     "ignorantes": "ignorante",
     "socialistas": "socialista",
     "mierda de": "mierda",
-    "verguenza de": "verguenza",
-    "pedazo de": "pedazo",
 }
 
 ETIQUETA_MOSTRAR = {
