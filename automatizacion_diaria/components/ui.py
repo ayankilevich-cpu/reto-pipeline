@@ -8,6 +8,8 @@ from typing import List, Optional, Tuple
 
 import streamlit as st
 
+from components.anonimizacion import MENCION_MASCARA
+
 _AUTO_DIR = Path(__file__).resolve().parent.parent  # automatizacion_diaria/
 # Raíz del paquete ReTo (logo y carpeta logos/ están ahí, no dentro de automatizacion_diaria/)
 _RETO_ROOT = _AUTO_DIR.parent
@@ -141,9 +143,13 @@ def _ui_label(text: str) -> str:
     return text.replace("LLM", "IA")
 
 
-def _anonimizar_texto_mensaje(texto: str) -> str:
-    """Elimina menciones (@usuario) y URLs del texto del mensaje."""
-    texto = re.sub(r'@\S+', '', texto)
-    texto = re.sub(r'http\S+', '', texto)
+def _anonimizar_texto_mensaje(texto: str, *, enmascarar_menciones: bool = False) -> str:
+    """Elimina enlaces y trata las menciones antes de mostrar un mensaje."""
+    if enmascarar_menciones:
+        texto = re.sub(r"(?i)(?:https?://|www\.|(?:x|twitter|youtube)\.com/|youtu\.be/)\S+", "", texto)
+        texto = re.sub(r"[\w.+%-]*@[\w.-]+", MENCION_MASCARA, texto)
+    else:
+        texto = re.sub(r'@\S+', '', texto)
+        texto = re.sub(r'http\S+', '', texto)
     texto = re.sub(r'\s+', ' ', texto).strip()
     return texto

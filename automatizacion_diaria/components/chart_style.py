@@ -33,6 +33,17 @@ def fmt_pct(v, dec: int = 1) -> str:
         return "—"
 
 
+def fmt_proporcion(v: float) -> str:
+    """Expresa en palabras las proporciones cercanas a fracciones habituales."""
+    if 30 <= v <= 36:
+        return "un tercio"
+    if 23 <= v <= 27:
+        return "una cuarta parte"
+    if 47 <= v <= 53:
+        return "la mitad"
+    return fmt_pct(v)
+
+
 def etiqueta_doble(principal: str, detalle: str) -> str:
     """Tick de eje en dos líneas: nombre en negrita y un dato secundario en gris."""
     return (
