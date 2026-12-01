@@ -24,7 +24,7 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from components.chart_style import (
-    INK, MUTED, NAVY, encabezado_grafico, fmt_int, fmt_pct, fmt_proporcion, kpi_tarjetas, nota_fuente,
+    INK, MUTED, NAVY, SUBTLE, encabezado_grafico, fmt_int, fmt_pct, fmt_proporcion, kpi_tarjetas, nota_fuente,
 )
 from components.db_helpers import _pooled_conn
 from components.ui import _render_section_header
@@ -448,8 +448,33 @@ def _render_interior(totales, esclarecidos, edades, sexo, anios, motivos):
     return tabla.astype("Int64").sort_values("Total", ascending=False).rename_axis("Motivo"), figuras
 
 
-def _fiscalia_evolucion(totales, anios):
-    serie = totales.loc[totales["source_type"].eq("investigation") & totales["year"].isin(anios)].set_index("year")["value"]
+def _unir_con_ni(textos):
+    return f"{', '.join(textos[:-1])} ni {textos[-1]}" if len(textos) > 1 else textos[0]
+
+
+def _nota_totales_fiscalia(omisiones, datos, anios_sin_denuncias):
+    nota = f"La Fiscalía no publicó el total de {', ni el de '.join(omisiones)}."
+    desglose = datos.loc[
+        datos["source_type"].eq("complaint") & datos["year"].isin(anios_sin_denuncias)
+        & datos["motive_code"].ne("TOTAL") & ~datos["motive_code"].str.startswith("DET_")
+    ]
+    sumas = desglose.groupby("year")["value"].sum(min_count=1).dropna().to_dict()
+    # Memoria de la Fiscalía de 2024 (datos de 2023): suma del desglose de denuncias y querellas.
+    denuncias_por_motivo_2023 = 236
+    if 2023 in anios_sin_denuncias:
+        sumas.setdefault(2023, denuncias_por_motivo_2023)
+    for anio, suma in sorted(sumas.items()):
+        nota += (
+            f" En {anio} las denuncias solo aparecen desglosadas por motivo (suman {fmt_int(suma)}, "
+            "pero un procedimiento puede tener varios motivos), por lo que no se usan como total."
+        )
+    nota_fuente(nota)
+
+
+def _fiscalia_evolucion(totales, datos, anios):
+    publicados = totales.pivot(index="year", columns="source_type", values="value").reindex(columns=TIPOS_FISCALIA)
+    seleccion = publicados.reindex(anios)
+    serie = seleccion["investigation"].dropna()
     titulo = "Evolución de la actividad del Ministerio Fiscal"
     if not serie.empty:
         year, ultimo = int(serie.index[-1]), int(serie.iloc[-1])
@@ -466,27 +491,56 @@ def _fiscalia_evolucion(totales, anios):
         else:
             titulo = f"La Fiscalía registra {fmt_int(ultimo)} diligencias de investigación en {year}"
 
-    encabezado_grafico(titulo, "Actuaciones del Ministerio Fiscal por año. Los huecos son años sin dato publicado.")
+    encabezado_grafico(titulo, "Actuaciones del Ministerio Fiscal por año.")
     fig = go.Figure()
     maximo = 0
+    huecos_por_anio = {}
+    omisiones = []
     for code, nombre in TIPOS_FISCALIA.items():
-        datos = totales.loc[totales["source_type"].eq(code)].set_index("year")["value"].reindex(anios)
-        valores = [None if pd.isna(x) else int(x) for x in datos]
+        publicados_serie = publicados[code].dropna()
+        primer_anio = publicados_serie.first_valid_index()
+        valores = [None if pd.isna(x) else int(x) for x in seleccion[code]]
+        faltantes = [anio for anio, valor in zip(anios, valores) if valor is None]
+        huecos = [anio for anio in faltantes if primer_anio is None or anio >= primer_anio]
+        periodos = [f"antes de {primer_anio}"] if len(huecos) < len(faltantes) else []
+        periodos.extend(f"en {anio}" for anio in huecos)
+        if periodos:
+            omisiones.append(f"{nombre.lower()} {_unir_con_ni(periodos)}")
+        for anio in huecos:
+            huecos_por_anio.setdefault(anio, []).append(TIPOS_CORTOS[nombre].lower())
+
         maximo = max(maximo, max((v for v in valores if v is not None), default=0))
         texto = [fmt_int(x) if x is not None else "" for x in valores]
-        fig.add_scatter(x=anios, y=valores, mode="lines+markers", name=nombre, connectgaps=False,
-                        line=dict(color=TIPOS_COLORS[nombre]), customdata=texto,
-                        hovertemplate="%{x} · %{fullData.name}: %{customdata}<extra></extra>")
-        if valores[-1] is not None:
+        aislados = [
+            valor is not None and anio - 1 not in publicados_serie.index and anio + 1 not in publicados_serie.index
+            for anio, valor in zip(anios, valores)
+        ]
+        color = TIPOS_COLORS[nombre]
+        fig.add_scatter(
+            x=anios, y=valores, mode="lines+markers+text", name=nombre, connectgaps=False,
+            line=dict(color=color), marker=dict(size=[7 if aislado else 6 for aislado in aislados]),
+            text=[etiqueta if aislado else "" for etiqueta, aislado in zip(texto, aislados)],
+            textposition="top center", textfont=dict(size=12, color=color), customdata=texto,
+            hovertemplate="%{x} · %{fullData.name}: %{customdata}<extra></extra>",
+        )
+        if valores[-1] is not None and not aislados[-1]:
             fig.add_annotation(x=anios[-1], y=valores[-1], text=texto[-1], showarrow=False,
-                               xanchor="left", xshift=6, font=dict(size=12, color=TIPOS_COLORS[nombre]))
+                               xanchor="left", xshift=6, font=dict(size=12, color=color))
+    for anio, actuaciones in sorted(huecos_por_anio.items()):
+        fig.add_shape(type="rect", xref="x", x0=anio - 0.5, x1=anio + 0.5,
+                      yref="paper", y0=0, y1=1, fillcolor="#EEF1F5", line_width=0, layer="below")
+        fig.add_annotation(x=anio, xref="x", y=1, yref="paper", yanchor="bottom", showarrow=False,
+                           text=f"Sin total de {_unir_con_ni(actuaciones)}", font=dict(size=11, color=SUBTLE))
     fig.update_layout(
         height=320, margin=dict(t=65, r=45, b=25, l=25),
-        xaxis=dict(dtick=1, range=[anios[0] - .35, anios[-1] + .46]),
+        xaxis=dict(dtick=1, range=[anios[0] - 0.5, anios[-1] + 0.5]),
         yaxis=dict(tickformat=",.0f", range=[0, max(maximo * 1.10, 1)]),
-        legend=dict(orientation="h", x=0, y=1.05, yanchor="bottom"),
+        legend=dict(orientation="h", x=0, y=1.12, yanchor="bottom"),
     )
-    return _grafico(fig, titulo)
+    figura = _grafico(fig, titulo)
+    if omisiones:
+        _nota_totales_fiscalia(omisiones, datos, seleccion.index[seleccion["complaint"].isna()])
+    return figura
 
 
 _ARTICULOS_CORTOS = {
@@ -579,7 +633,7 @@ def _render_fiscalia(totales, datos, articulos, anios, motivos):
 
     izq, der = st.columns(2)
     with izq, st.container(border=True):
-        figuras = [_fiscalia_evolucion(totales, anios)]
+        figuras = [_fiscalia_evolucion(totales, datos, anios)]
     with der, st.container(border=True):
         figura = _fiscalia_articulos(articulos.loc[articulos["year"].isin(anios)])
         if figura:
