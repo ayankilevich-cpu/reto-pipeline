@@ -91,7 +91,7 @@ _register_plotly_theme()
 # PRECALENTADO DE CACHÉ (una vez por proceso)
 # ============================================================
 def _firma_ultima_corrida() -> Optional[str]:
-    """MAX(GREATEST(pipeline_runs.started_at, pipeline_health.run_at)).
+    """Firma de las corridas y de las fuentes que también se actualizan a mano.
 
     Devuelve None si la DB no es accesible o las tablas no existen aún.
     """
@@ -100,10 +100,64 @@ def _firma_ultima_corrida() -> Optional[str]:
         with _pooled_conn() as conn:
             with conn.cursor() as cur:
                 cur.execute("""
-                    SELECT GREATEST(
-                        (SELECT MAX(started_at) FROM processed.pipeline_runs),
-                        (SELECT MAX(run_at)     FROM processed.pipeline_health)
+                    -- Los tres rangos cubren todo NOT NULL y aprovechan el índice parcial.
+                    WITH relevancia_youtube AS MATERIALIZED (
+                        SELECT
+                            (SELECT COUNT(*) FROM processed.mensajes
+                             WHERE platform = 'youtube' AND relevante_llm IS NOT NULL
+                               AND relevante_llm < 'SI') AS anteriores,
+                            (SELECT COUNT(*) FROM processed.mensajes
+                             WHERE platform = 'youtube' AND relevante_llm IS NOT NULL
+                               AND relevante_llm = 'SI') AS positivos,
+                            (SELECT COUNT(*) FROM processed.mensajes
+                             WHERE platform = 'youtube' AND relevante_llm IS NOT NULL
+                               AND relevante_llm > 'SI') AS posteriores
                     )
+                    SELECT jsonb_build_object(
+                        'pipeline_runs', (SELECT MAX(started_at) FROM processed.pipeline_runs),
+                        'pipeline_health', (SELECT MAX(run_at) FROM processed.pipeline_health),
+                        'etiquetas_llm', (
+                            SELECT jsonb_build_array(MAX(etiquetado_date), COUNT(*), SUM(hash_record(e)))
+                            FROM processed.etiquetas_llm AS e
+                        ),
+                        'gold_dataset', (
+                            SELECT jsonb_build_array(MAX(ingested_at), COUNT(*), SUM(hash_record(g)))
+                            FROM processed.gold_dataset AS g
+                        ),
+                        'validaciones_manuales', (
+                            SELECT jsonb_build_array(
+                                MAX(annotation_date), MAX(ingested_at), COUNT(*), SUM(hash_record(v))
+                            )
+                            FROM processed.validaciones_manuales AS v
+                        ),
+                        'relevancia_youtube', (
+                            SELECT jsonb_build_array(anteriores + positivos + posteriores, positivos)
+                            FROM relevancia_youtube
+                        ),
+                        'delitos', (
+                            SELECT jsonb_object_agg(tabla, jsonb_build_array(filas, checksum))
+                            FROM (
+                                SELECT 'fact_crime_totals_minint' AS tabla, COUNT(*) AS filas,
+                                       SUM(hash_record(d)) AS checksum
+                                FROM delitos.fact_crime_totals_minint AS d
+                                UNION ALL
+                                SELECT 'fact_crime_solved_minint', COUNT(*), SUM(hash_record(d))
+                                FROM delitos.fact_crime_solved_minint AS d
+                                UNION ALL
+                                SELECT 'fact_authors_by_age_minint', COUNT(*), SUM(hash_record(d))
+                                FROM delitos.fact_authors_by_age_minint AS d
+                                UNION ALL
+                                SELECT 'fact_investigaciones_sexo_minint', COUNT(*), SUM(hash_record(d))
+                                FROM delitos.fact_investigaciones_sexo_minint AS d
+                                UNION ALL
+                                SELECT 'fact_prosecution_discrimination_motives', COUNT(*), SUM(hash_record(d))
+                                FROM delitos.fact_prosecution_discrimination_motives AS d
+                                UNION ALL
+                                SELECT 'fact_fiscalia_investigations_by_legal_article', COUNT(*), SUM(hash_record(d))
+                                FROM delitos.fact_fiscalia_investigations_by_legal_article AS d
+                            ) AS fuentes
+                        )
+                    )::text
                 """)
                 row = cur.fetchone()
                 return str(row[0]) if row and row[0] is not None else None
@@ -180,7 +234,7 @@ def _precalentar_cache() -> None:
 
 
 def _warmer_loop() -> None:
-    """Bucle daemon: warmup inicial + refresco horario + invalidación por pipeline."""
+    """Bucle daemon: warmup inicial e invalidación horaria por cambios en los datos."""
     try:
         from zoneinfo import ZoneInfo
     except ImportError:
@@ -205,7 +259,7 @@ def _warmer_loop() -> None:
 
             firma = _firma_ultima_corrida()
             if firma is not None and firma != _firma_cache:
-                _log.warning("[WARMUP] nueva corrida detectada (%s), limpiando caché…", firma)
+                _log.warning("[WARMUP] cambios en los datos detectados, limpiando caché…")
                 st.cache_data.clear()
                 _firma_cache = firma
 
