@@ -167,7 +167,7 @@ def render_sidebar():
 
     st.sidebar.markdown("---")
 
-    if st.sidebar.button("Refrescar datos"):
+    if st.session_state.get("user_role") == "admin" and st.sidebar.button("Refrescar datos"):
         st.cache_data.clear()
         _clear_kpi_session_state()
         st.rerun()
