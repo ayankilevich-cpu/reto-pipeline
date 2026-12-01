@@ -35,12 +35,22 @@
     color: #fff; font-size: 22px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums;
 }
 .st-key-portada .portada-fila strong.semana-alerta {color: #F08A80;}
-.st-key-portada .portada-fila strong.normal::before,
-.st-key-portada .portada-fila strong.alerta::before {
-    content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%;
-    margin-right: 7px; vertical-align: 3px; background: #46C48B; box-shadow: 0 0 0 3px #46C48B36;
+.st-key-portada .portada-fila-semaforo .portada-dato {min-width: 94px;}
+.st-key-portada .portada-estados {display: flex; align-items: flex-start; gap: 14px; max-width: 100%;}
+.st-key-portada .portada-estado {
+    --portada-luz: #8FA2B6;
+    display: flex; align-items: baseline; gap: 8px; color: #fff;
+    font-size: 15px; font-weight: 700; line-height: 1.25; overflow-wrap: normal;
 }
-.st-key-portada .portada-fila strong.alerta::before {background: #E04B3F; box-shadow: 0 0 0 3px #E04B3F40;}
+.st-key-portada .portada-estado.normal {--portada-luz: #38A169;}
+.st-key-portada .portada-estado.alerta {--portada-luz: #E04B3F;}
+.st-key-portada .portada-estado::before {
+    content: ""; flex: 0 0 8px; height: 8px; border-radius: 50%; margin-bottom: 1px;
+    background: var(--portada-luz); box-shadow: 0 0 0 4px color-mix(in srgb, var(--portada-luz) 25%, transparent);
+}
+.st-key-portada .portada-estado-valor {white-space: nowrap;}
+.st-key-portada .portada-estado.alerta .portada-estado-valor {color: #F08A80;}
+.st-key-portada .portada-preliminar {color: #8FA2B6; font-size: 11px; font-weight: 400;}
 .st-key-portada .st-key-portada-pulso button[kind="tertiary"] {color: #C5D9EB; font-size: 13px; padding-left: 0;}
 
 .st-key-portada .portada-cifras,
@@ -155,6 +165,12 @@
     .st-key-portada .portada-dato span {grid-column: 1; grid-row: 1;}
     .st-key-portada .portada-dato small {grid-column: 1 / -1; grid-row: 2; margin-top: 0;}
     .st-key-portada .portada-fila strong {grid-column: 2; grid-row: 1;}
+    .st-key-portada .portada-estado-valor {display: block;}
+}
+@container (max-width: 290px) {
+    .st-key-portada .portada-fila-semaforo {display: grid; grid-template-columns: minmax(0, 1fr);}
+    .st-key-portada .portada-fila-semaforo .portada-dato {display: block;}
+    .st-key-portada .portada-estados {justify-self: end;}
 }
 @media (900px <= width <= 1100px) {
     [data-testid="stMainBlockContainer"]:has(.st-key-portada) {padding: 72px 18px 40px;}
@@ -180,4 +196,8 @@
     .st-key-portada .portada-cifra {padding: 12px;}
     .st-key-portada .portada-cifra strong {font-size: clamp(20px, 7vw, 30px);}
     .st-key-portada .st-key-portada-pulso {padding: 22px;}
+}
+@media (width < 400px) {
+    .st-key-portada .portada-estados {flex-direction: column;}
+    .st-key-portada .portada-estado-valor {display: inline;}
 }

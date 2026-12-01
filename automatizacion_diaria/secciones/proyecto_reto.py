@@ -16,6 +16,7 @@ from streamlit.runtime.scriptrunner import add_script_run_ctx, get_script_run_ct
 from components.auth import _get_sections_for_role
 from components.buscador_datos import load_medios_con_datos
 from components.chart_style import INK, MUTED, NAVY, SUBTLE, fmt_int, fmt_pct
+from components.constants import PLATFORM_DISPLAY
 from components.db_helpers import load_youtube_recorrido
 from components.layout import ir_a_seccion
 from components.ui import _logo_data_uri, _reto_asset_file
@@ -24,13 +25,14 @@ from secciones.analisis_contextual import _es_alerta, _preparar_serie_semanal, l
 from secciones.categorias_odio import load_llm_stats
 from secciones.delitos_odio import load_crime_totals
 from secciones.panel_general import load_embudo, load_gold_stats
-from secciones.semaforo_diario import _norm_semaforo, load_semaforo_diario
+from secciones.semaforo_diario import _ORDEN_PLATAFORMAS, _norm_semaforo, load_semaforo_diario
 
 _LOG = logging.getLogger(__name__)
 _MADRID = ZoneInfo("Europe/Madrid")
 _TITULAR = "Una red para abordar el odio en la conversación digital"
 _GUION = "—"
 _CSS = " ".join(Path(__file__).with_suffix(".css").read_text(encoding="utf-8").splitlines())
+_ESTADOS_SEMAFORO = {False: ("Normal", "normal"), True: ("Alerta", "alerta"), None: ("Sin datos", "sin-datos")}
 
 _TARJETAS = (
     ("Panel general", "Panel general", "La foto completa: volumen, odio detectado y su evolución.", "Empieza aquí",
@@ -82,15 +84,18 @@ def _leer(loader):
     return None
 
 
-def _semaforo_x():
+def _semaforo_diario():
     dias = load_semaforo_diario()
-    dias = dias.loc[dias["platform"].eq("x") & dias["fecha"].notna()].sort_values("fecha")
-    if dias.empty:
-        return "Sin datos", "", ""
-    dia = dias.iloc[-1]
-    estado = _norm_semaforo(dia["semaforo_rojo"])
-    valor, clase = {True: ("Alerta", "alerta"), False: ("Normal", "normal"), None: ("Sin datos", "")}[estado]
-    return valor, f"Último día con datos: {dia['fecha']:%d/%m/%Y}", clase
+    estados = {}
+    for plataforma in _ORDEN_PLATAFORMAS:
+        try:
+            serie = dias.loc[dias["platform"].eq(plataforma) & dias["fecha"].notna()].sort_values("fecha")
+            if not serie.empty:
+                ultimo = serie.iloc[-1]
+                estados[plataforma] = _norm_semaforo(ultimo["semaforo_rojo"]), ultimo["fecha"].date()
+        except Exception as exc:
+            _LOG.warning("Portada: fallo en el semáforo de %s (%s)", plataforma, type(exc).__name__)
+    return estados
 
 
 def _ultima_semana_x():
@@ -176,6 +181,32 @@ def _fila_pulso(nombre, datos):
     )
 
 
+def _fila_semaforo(estados):
+    estados_html, fechas = [], []
+    for plataforma in _ORDEN_PLATAFORMAS:
+        rojo, fecha = estados.get(plataforma, (None, None))
+        fechas.append(fecha)
+        nombre = PLATFORM_DISPLAY[plataforma]
+        texto, clase = _ESTADOS_SEMAFORO[rojo]
+        preliminar = '<small class="portada-preliminar">preliminar</small>' if plataforma == "youtube" else ""
+        estados_html.append(
+            f'<span class="portada-estado {clase}"><span>{nombre} '
+            f'<span class="portada-estado-valor">{texto}</span> {preliminar}</span></span>'
+        )
+    if fechas[0] == fechas[1]:
+        detalle = fechas[0].strftime("%d/%m/%Y") if fechas[0] else _GUION
+    else:
+        detalle = " · ".join(
+            f"{PLATFORM_DISPLAY[plataforma]} {fecha.strftime('%d/%m') if fecha else _GUION}"
+            for plataforma, fecha in zip(_ORDEN_PLATAFORMAS, fechas)
+        )
+    return (
+        '<div class="portada-fila portada-fila-semaforo"><div class="portada-dato"><span>Semáforo diario</span>'
+        f'<small>Último día con datos: {detalle}</small></div>'
+        f'<div class="portada-estados">{"".join(estados_html)}</div></div>'
+    )
+
+
 def _render_pulso(pulso, clasificacion):
     clasificados = (
         (fmt_int(clasificacion[0]), f"Mensajes de X clasificados por IA el {clasificacion[1]}", "")
@@ -183,15 +214,18 @@ def _render_pulso(pulso, clasificacion):
     )
     delitos = pulso["delitos"].result()
     titulo_delitos = f"Delitos de odio conocidos en {delitos[0]}" if delitos else "Delitos de odio conocidos"
+    estados = pulso["semaforo"].result() or {}
+    hay_alerta = any(rojo is True for rojo, _ in estados.values())
     filas = (
-        _fila_pulso("Semáforo de X", pulso["semaforo"].result()),
+        _fila_semaforo(estados),
         _fila_pulso("Odio en X la última semana", pulso["semana"].result()),
         _fila_pulso("Última clasificación", clasificados),
         _fila_pulso(titulo_delitos, (delitos[1], delitos[2], "") if delitos else None),
     )
     with st.container(key="portada-pulso"):
         st.markdown(f'<div class="portada-pulso-titulo">El pulso de hoy</div>{"".join(filas)}', unsafe_allow_html=True)
-        if st.button("Ver el semáforo diario →", type="tertiary"):
+        enlace = "Ver qué disparó la alerta →" if hay_alerta else "Ver el semáforo diario →"
+        if st.button(enlace, type="tertiary"):
             ir_a_seccion("Semáforo diario")
 
 
@@ -303,7 +337,7 @@ def render_proyecto():
                 max_workers=5, initializer=add_script_run_ctx, initargs=(None, contexto)
             ) as pool:
                 fuentes = {
-                    "semaforo": _semaforo_x, "semana": _ultima_semana_x,
+                    "semaforo": _semaforo_diario, "semana": _ultima_semana_x,
                     "clasificacion": _ultima_clasificacion_x, "delitos": _delitos_interior,
                     "x": _mensajes_x, "youtube": _comentarios_youtube,
                     "medios": load_medios_con_datos, "validados": _mensajes_validados,
