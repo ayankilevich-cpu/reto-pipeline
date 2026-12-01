@@ -156,7 +156,7 @@ def _render_intro():
     st.markdown(
         '<span class="portada-chip">Red de Tolerancia · Proyecto europeo CERV</span>'
         f'<h1 class="portada-titular">{_TITULAR}</h1>'
-        '<p class="portada-entradilla">Sociedad civil, medios e instituciones trabajamos juntos frente al discurso de odio. A través del análisis de perfiles de redes sociales como X e Youtube de medios de comunicación andaluces, analizamos la conversación digital para identificar patrones comunes en el discurso de odio. Luego, un equipo experto revisa los casos y los contrasta con los datos oficiales de delitos.</p>',
+        '<p class="portada-entradilla">Sociedad civil, medios e instituciones trabajamos juntos frente al discurso de odio. A través del análisis de perfiles de redes sociales como X e Youtube de medios de comunicación andaluces, analizamos la conversación digital para identificar patrones comunes de mensajes hostiles. Luego, un equipo experto revisa los casos y los contrasta con los datos oficiales de delitos.</p>',
         unsafe_allow_html=True,
     )
     with st.container(horizontal=True, gap="small"):
