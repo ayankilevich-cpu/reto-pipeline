@@ -28,7 +28,7 @@ from secciones.semaforo_diario import _norm_semaforo, load_semaforo_diario
 
 _LOG = logging.getLogger(__name__)
 _MADRID = ZoneInfo("Europe/Madrid")
-_TITULAR = "Medir el discurso de odio en internet para prevenirlo mejor"
+_TITULAR = "Una red para abordar el odio en la conversación digital"
 _GUION = "—"
 _CSS = " ".join(Path(__file__).with_suffix(".css").read_text(encoding="utf-8").splitlines())
 
@@ -154,15 +154,15 @@ def _cabecera_bloque(titulo, subtitulo, ancla=""):
 
 def _render_intro():
     st.markdown(
-        '<span class="portada-chip">Proyecto ReTo · Andalucía · 2025–2027</span>'
+        '<span class="portada-chip">Red de Tolerancia · Proyecto europeo CERV</span>'
         f'<h1 class="portada-titular">{_TITULAR}</h1>'
-        '<p class="portada-entradilla">ReTo analiza la conversación pública en X y los comentarios en los canales de YouTube de los medios andaluces, la revisa con personas expertas y la cruza con las estadísticas oficiales de delitos de odio.</p>',
+        '<p class="portada-entradilla">Sociedad civil, medios e instituciones trabajamos juntos frente al discurso de odio. A través del análisis de perfiles de redes sociales como X e Youtube de medios de comunicación andaluces, analizamos la conversación digital para identificar patrones comunes en el discurso de odio. Luego, un equipo experto revisa los casos y los contrasta con los datos oficiales de delitos.</p>',
         unsafe_allow_html=True,
     )
     with st.container(horizontal=True, gap="small"):
-        if st.button("Ver el panel general", type="primary"):
+        if st.button("Explorar los datos", type="primary"):
             ir_a_seccion("Panel general")
-        if st.button("Cómo trabajamos"):
+        if st.button("Conocer el proyecto"):
             st.session_state["_portada_metodo"] = st.session_state.get("_portada_metodo", 0) + 1
             st.session_state["_portada_ir_al_metodo"] = True
             st.rerun()
@@ -199,7 +199,7 @@ def _render_cifras(x, youtube, medios, validados, clasificacion):
     total = fmt_int(x + youtube) if x is not None and youtube is not None else _GUION
     cifras = (
         (total, "mensajes recogidos", f"{fmt_int(x)} de X · {fmt_int(youtube)} de YouTube"),
-        (fmt_int(medios), "medios andaluces", "con comentarios analizados"),
+        (fmt_int(medios), "medios andaluces en la muestra", "analizados por el proyecto"),
         (fmt_int(validados), "mensajes validados", "por el equipo, uno a uno"),
         (clasificacion[1] if clasificacion else _GUION, "última actualización", "clasificación de mensajes de X"),
     )
