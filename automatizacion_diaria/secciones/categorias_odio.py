@@ -44,31 +44,28 @@ def load_llm_stats() -> dict:
     """Total de mensajes procesados por LLM, desglosado por plataforma."""
     with _pooled_conn() as conn:
         row = pd.read_sql("""
-            SELECT
-                COUNT(*)                                           AS total_procesados,
-                MAX(e.etiquetado_date::date)                       AS ultima_fecha,
-                COUNT(*) FILTER (
-                    WHERE e.etiquetado_date::date = (
-                        SELECT MAX(etiquetado_date::date)
-                        FROM processed.etiquetas_llm
-                    )
-                )                                                  AS agregados_ultima,
-                COUNT(*) FILTER (WHERE pm.platform IN ('x','twitter'))  AS total_x,
-                COUNT(*) FILTER (WHERE pm.platform = 'youtube')         AS total_yt,
-                COUNT(*) FILTER (
-                    WHERE e.etiquetado_date::date = (
-                        SELECT MAX(etiquetado_date::date)
-                        FROM processed.etiquetas_llm
-                    ) AND pm.platform IN ('x','twitter')
-                )                                                  AS agregados_x,
-                COUNT(*) FILTER (
-                    WHERE e.etiquetado_date::date = (
-                        SELECT MAX(etiquetado_date::date)
-                        FROM processed.etiquetas_llm
-                    ) AND pm.platform = 'youtube'
-                )                                                  AS agregados_yt
-            FROM processed.etiquetas_llm e
-            JOIN processed.mensajes pm USING (message_uuid)
+            WITH por_dia AS (
+                SELECT e.etiquetado_date::date AS fecha, COUNT(*) AS n,
+                       COUNT(*) FILTER (WHERE pm.platform IN ('x','twitter')) AS n_x,
+                       COUNT(*) FILTER (WHERE pm.platform = 'youtube') AS n_yt
+                FROM processed.etiquetas_llm e
+                JOIN processed.mensajes pm USING (message_uuid)
+                GROUP BY 1
+            ), fechas AS (
+                SELECT (SELECT MAX(etiquetado_date::date) FROM processed.etiquetas_llm) AS ultima_etiqueta,
+                       MAX(fecha) FILTER (WHERE n_x > 0) AS ultima_fecha_x
+                FROM por_dia
+            )
+            SELECT COALESCE(SUM(n), 0) AS total_procesados,
+                   MAX(fecha) AS ultima_fecha,
+                   COALESCE(SUM(n) FILTER (WHERE fecha = ultima_etiqueta), 0) AS agregados_ultima,
+                   COALESCE(SUM(n_x), 0) AS total_x,
+                   COALESCE(SUM(n_yt), 0) AS total_yt,
+                   COALESCE(SUM(n_x) FILTER (WHERE fecha = ultima_etiqueta), 0) AS agregados_x,
+                   COALESCE(SUM(n_yt) FILTER (WHERE fecha = ultima_etiqueta), 0) AS agregados_yt,
+                   MAX(ultima_fecha_x) AS ultima_fecha_x,
+                   COALESCE(SUM(n_x) FILTER (WHERE fecha = ultima_fecha_x), 0) AS agregados_ultima_x
+            FROM por_dia CROSS JOIN fechas
         """, conn).iloc[0]
     return {
         "total_procesados": int(row["total_procesados"]),
@@ -78,6 +75,8 @@ def load_llm_stats() -> dict:
         "total_yt": int(row["total_yt"]),
         "agregados_x": int(row["agregados_x"]),
         "agregados_yt": int(row["agregados_yt"]),
+        "ultima_fecha_x": row["ultima_fecha_x"],
+        "agregados_ultima_x": int(row["agregados_ultima_x"]),
     }
 
 

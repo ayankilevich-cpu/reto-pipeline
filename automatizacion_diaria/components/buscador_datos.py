@@ -10,6 +10,20 @@ from components.constants import _expand_platforms
 from components.db_helpers import _pooled_conn
 from components.medios import _catalogo_buscador
 
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def load_medios_con_datos() -> int:
+    """Cuenta los medios con mensajes con la misma agrupación que el Buscador."""
+    catalogo = _catalogo_buscador()
+    with _pooled_conn() as conn, conn.cursor() as cur:
+        cur.execute("""
+            SELECT COUNT(DISTINCT COALESCE(p.medio, p.fuente))
+            FROM unnest(%s::text[], %s::text[]) AS p(fuente, medio)
+            JOIN processed.mensajes AS m ON m.source_media = p.fuente
+        """, (list(catalogo), list(catalogo.values())))
+        return cur.fetchone()[0]
+
+
 def _filtros_sql(termino, plataforma, categoria, fecha_desde, fecha_hasta):
     literal = termino.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     condiciones = [
