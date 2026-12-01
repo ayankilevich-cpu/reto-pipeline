@@ -773,14 +773,6 @@ footer, [data-testid="stFooter"] {
         padding: 3px 9px !important;
     }
 
-    /* Hero (página Proyecto ReTo) */
-    .reto-hero {
-        padding: 1.5rem 1rem !important;
-    }
-    .reto-hero h1 {
-        font-size: 1.6rem !important;
-    }
-
     /* Botones de descarga: ancho completo en mobile */
     [data-testid="stDownloadButton"] > button {
         width: 100% !important;
@@ -820,11 +812,6 @@ footer, [data-testid="stFooter"] {
     }
     .pg-kpi-label {
         font-size: 0.75rem !important;
-    }
-
-    /* Ocultar subtítulos largos en hero */
-    .reto-hero .subtitle {
-        display: none !important;
     }
 
     /* Tabs: scroll horizontal si hay muchos */

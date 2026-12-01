@@ -1,0 +1,183 @@
+/* Streamlit resta el margen de un párrafo final al calcular la altura del HTML. */
+.st-key-portada [data-testid="stMarkdownContainer"]:has(> [class^="portada-"]) {
+    margin-bottom: 0;
+}
+.st-key-portada .st-key-portada-hero {
+    background: linear-gradient(135deg,#F2F6FA,#E6EEF6);
+    border: 1px solid #DCE6F0;
+    border-radius: 18px;
+    padding: clamp(32px, 4vw, 44px);
+}
+.st-key-portada-hero [data-testid="stColumn"] {min-width: 0;}
+.st-key-portada .portada-chip {
+    display: inline-block; padding: 5px 11px; border-radius: 999px;
+    background: #E3ECF5; color: var(--portada-navy); font-size: 12.5px; font-weight: 600;
+}
+.st-key-portada h1.portada-titular {
+    padding: 0; margin: 14px 0 12px; color: var(--portada-ink);
+    font-size: clamp(36px, 3.8vw, 42px); font-weight: 700; line-height: 1.08; letter-spacing: -.025em;
+}
+.st-key-portada p.portada-entradilla {color: #3B4757; font-size: 17px; line-height: 1.52; margin: 0;}
+.st-key-portada .st-key-portada-pulso {
+    background: #14202E; color: #E8EEF5; border-radius: 18px; padding: 22px 24px; gap: 5px;
+    container-type: inline-size;
+}
+.st-key-portada .portada-pulso-titulo {
+    color: #9FB3C8; font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase;
+}
+.st-key-portada .portada-fila {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 12px 0; border-bottom: 1px solid #2A3A4D;
+}
+.st-key-portada .portada-dato {min-width: 0; color: #C5D2DF; font-size: 14px; line-height: 1.3;}
+.st-key-portada .portada-dato small {display: block; color: #8FA2B6; font-size: 12px; margin-top: 4px;}
+.st-key-portada .portada-fila strong {
+    color: #fff; font-size: 22px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.st-key-portada .portada-fila strong.semana-alerta {color: #F08A80;}
+.st-key-portada .portada-fila strong.normal::before,
+.st-key-portada .portada-fila strong.alerta::before {
+    content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+    margin-right: 7px; vertical-align: 3px; background: #46C48B; box-shadow: 0 0 0 3px #46C48B36;
+}
+.st-key-portada .portada-fila strong.alerta::before {background: #E04B3F; box-shadow: 0 0 0 3px #E04B3F40;}
+.st-key-portada .st-key-portada-pulso button[kind="tertiary"] {color: #C5D9EB; font-size: 13px; padding-left: 0;}
+
+.st-key-portada .portada-cifras,
+.st-key-portada .portada-socios,
+.st-key-portada .st-key-portada-secciones {display: grid; gap: 12px;}
+.st-key-portada .portada-cifras {grid-template-columns: repeat(4, minmax(0, 1fr));}
+.st-key-portada .portada-socios,
+.st-key-portada .st-key-portada-secciones {grid-template-columns: repeat(3, minmax(0, 1fr));}
+.st-key-portada .portada-cifra, .st-key-portada .portada-socio, .st-key-portada .portada-metodo,
+.st-key-portada .st-key-portada-secciones [class*="st-key-portada-card-"] {
+    border: 1px solid #E3E8EF; border-radius: 14px; background: #fff;
+}
+.st-key-portada .portada-cifra {padding: 15px 16px; container-type: inline-size;}
+.st-key-portada .portada-cifra strong {
+    display: block; color: var(--portada-navy); font-size: 30px; font-weight: 700;
+    line-height: 1.2; letter-spacing: -.025em; font-variant-numeric: tabular-nums;
+}
+.st-key-portada .portada-cifra:last-child strong {
+    font-size: clamp(19px, 19cqi, 30px);
+    white-space: nowrap;
+}
+.st-key-portada .portada-cifra b, .st-key-portada .portada-enlace b, .st-key-portada .portada-socio b {
+    display: block; color: var(--portada-ink); line-height: 1.32;
+}
+.st-key-portada .portada-cifra b {font-size: 14px; margin-top: 5px;}
+.st-key-portada .portada-cifra small, .st-key-portada .portada-socio small {
+    display: block; margin-top: 4px; color: var(--portada-muted); font-size: 12px; line-height: 1.4;
+}
+.st-key-portada .portada-titulo {margin-top: 15px;}
+.st-key-portada .portada-titulo h2 {
+    margin: 0; padding: 0; font-size: 22px; font-weight: 700;
+    letter-spacing: -.02em; color: var(--portada-ink);
+}
+.st-key-portada .portada-titulo p {
+    margin: 5px 0 0; color: var(--portada-muted); font-size: 14px; line-height: 1.45;
+}
+.st-key-portada .st-key-portada-secciones [data-testid="stLayoutWrapper"]:has(> [class*="st-key-portada-card-"]) {
+    min-width: 0; height: 100%;
+}
+.st-key-portada .st-key-portada-secciones [class*="st-key-portada-card-"] {
+    position: relative; height: 100%; min-width: 0;
+}
+.st-key-portada .portada-enlace {padding: 14px 16px;}
+.st-key-portada .portada-icono {
+    display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 9px;
+    background: #E3ECF5; color: var(--portada-navy); border-radius: 10px;
+}
+.st-key-portada .portada-enlace p {
+    margin: 5px 0 8px; color: var(--portada-muted); font-size: 13px; line-height: 1.4;
+}
+.st-key-portada .portada-enlace small {color: var(--portada-navy); font-weight: 600; font-size: 12px;}
+.st-key-portada .st-key-portada-secciones [class*="st-key-portada-card-"] [data-testid="stElementContainer"]:has(.stButton) {
+    position: absolute; inset: 0; z-index: 1; width: auto; height: auto;
+}
+.st-key-portada .st-key-portada-secciones [class*="st-key-portada-card-"] .stButton,
+.st-key-portada .st-key-portada-secciones [class*="st-key-portada-card-"] button {width: 100%; height: 100%;}
+.st-key-portada .st-key-portada-secciones [class*="st-key-portada-card-"] button {opacity: 0; cursor: pointer;}
+.st-key-portada .st-key-portada-secciones [class*="st-key-portada-card-"]:hover {border-color: #9DB5CF; background: #F8FAFC;}
+.st-key-portada .st-key-portada-secciones [class*="st-key-portada-card-"]:has(button:focus-visible) {
+    outline: 2px solid var(--portada-navy); outline-offset: 2px;
+}
+
+.st-key-portada .portada-metodo {padding: 19px;}
+.st-key-portada .portada-pasos {
+    display: grid; grid-template-columns: repeat(5, minmax(0,1fr));
+    list-style: none; margin: 0; padding: 0;
+}
+.st-key-portada .portada-pasos li {position: relative; margin: 0; padding: 0 12px 0 0;}
+.st-key-portada .portada-pasos li:not(:last-child)::after {
+    content: ""; position: absolute; height: 2px; left: 34px; right: 0; top: 16px; background: #C9D6E4;
+}
+.st-key-portada .portada-pasos li > span {
+    display: grid; place-items: center; width: 34px; height: 34px; margin-bottom: 8px;
+    border-radius: 50%; color: #fff; background: var(--portada-navy); font-weight: 700;
+}
+.st-key-portada .portada-pasos b {font-size: 14px; color: var(--portada-ink);}
+.st-key-portada .portada-pasos p {font-size: 13px; color: var(--portada-muted); margin: 4px 0 0; line-height: 1.4;}
+.st-key-portada .portada-principios {
+    display: flex; gap: 6px; flex-wrap: wrap; list-style: none; padding: 0; margin: 15px 0 12px;
+}
+.st-key-portada .portada-principios li {
+    margin: 0; padding: 4px 9px; border: 1px solid #DCE6F0; border-radius: 999px;
+    color: var(--portada-navy); font-size: 12px; line-height: 1.35;
+}
+.st-key-portada .portada-alcance {
+    display: flex; gap: 9px; align-items: flex-start; background: #F6F8FB;
+    padding: 12px; border-radius: 10px; color: var(--portada-navy);
+}
+.st-key-portada .portada-alcance p {
+    margin: 0; color: var(--portada-ink); font-size: 13px; line-height: 1.45;
+}
+.st-key-portada .portada-socio {display: flex; gap: 9px; align-items: center; min-width: 0; padding: 12px;}
+.st-key-portada .portada-socio b {font-size: 13px; overflow-wrap: anywhere;}
+.st-key-portada .portada-socio img {width: 64px; height: 44px; object-fit: contain; flex: 0 0 64px;}
+.st-key-portada .portada-siglas {
+    display: grid; place-items: center; width: 44px; height: 44px; flex: 0 0 44px;
+    border-radius: 8px; background: #E3ECF5; color: var(--portada-navy); font-size: 11px; font-weight: 700;
+}
+.st-key-portada .portada-financiacion {
+    display: flex; gap: 12px; align-items: center; padding: 13px;
+    border: 1px solid #DCE6F0; border-radius: 12px; background: #F6F8FB;
+}
+.st-key-portada .portada-financiacion img {width: 70px; height: 48px; object-fit: contain; flex: 0 0 70px;}
+.st-key-portada .portada-financiacion p {margin: 0; color: var(--portada-muted); font-size: 13px; line-height: 1.45;}
+.st-key-portada [data-testid="stCaptionContainer"] {color: var(--portada-subtle);}
+
+@container (max-width: 235px) {
+    .st-key-portada .portada-fila {
+        display: grid; grid-template-columns: minmax(0, 1fr) max-content; column-gap: 8px; row-gap: 4px;
+    }
+    .st-key-portada .portada-dato {display: contents;}
+    .st-key-portada .portada-dato span {grid-column: 1; grid-row: 1;}
+    .st-key-portada .portada-dato small {grid-column: 1 / -1; grid-row: 2; margin-top: 0;}
+    .st-key-portada .portada-fila strong {grid-column: 2; grid-row: 1;}
+}
+@media (900px <= width <= 1100px) {
+    [data-testid="stMainBlockContainer"]:has(.st-key-portada) {padding: 72px 18px 40px;}
+    .st-key-portada .st-key-portada-hero {padding: 32px;}
+    .st-key-portada-hero [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:first-child {flex: 1 1 0%;}
+    .st-key-portada-hero [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:last-child {flex: 0 0 max(40%, 244px);}
+}
+@media (width < 900px) {
+    .st-key-portada-hero [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]) {flex-direction: column;}
+    .st-key-portada-hero [data-testid="stColumn"] {width: 100% !important; flex-basis: auto !important;}
+    .st-key-portada .portada-cifras,
+    .st-key-portada .portada-socios,
+    .st-key-portada .st-key-portada-secciones {grid-template-columns: repeat(2, minmax(0, 1fr));}
+    .st-key-portada .portada-pasos {grid-template-columns: minmax(0,1fr);}
+    .st-key-portada .portada-pasos li {
+        display: grid; grid-template-columns: 34px 1fr; gap: 12px; padding: 0 0 11px;
+    }
+    .st-key-portada .portada-pasos li > span {margin: 0;}
+    .st-key-portada .portada-pasos li:not(:last-child)::after {width: 2px; height: auto; left: 16px; right: auto; top: 34px; bottom: 0;}
+}
+@media (max-width: 540px) {
+    .st-key-portada .portada-socios, .st-key-portada .st-key-portada-secciones {grid-template-columns: minmax(0, 1fr);}
+    .st-key-portada .portada-cifra {padding: 12px;}
+    .st-key-portada .portada-cifra strong {font-size: clamp(20px, 7vw, 30px);}
+    .st-key-portada .st-key-portada-pulso {padding: 22px;}
+}

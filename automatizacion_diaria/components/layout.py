@@ -87,6 +87,12 @@ def _clear_kpi_session_state() -> None:
 # ============================================================
 # SIDEBAR
 # ============================================================
+def ir_a_seccion(section: str) -> None:
+    """Solicita una selección de la barra lateral en la siguiente ejecución."""
+    st.session_state["_nav_destino"] = section
+    st.rerun()
+
+
 def render_sidebar():
     role = st.session_state.get("user_role", "admin")
 
@@ -118,13 +124,20 @@ def render_sidebar():
     st.sidebar.markdown("---")
 
     sections = _get_sections_for_role(role)
+    destino = st.session_state.pop("_nav_destino", None)
+    if destino in sections:
+        if role == "viewer":
+            st.session_state["nav_menu_viewer"] = destino
+        else:
+            st.session_state["nav_menu_radio"] = destino
+            st.session_state["_nav_menu_inicio"] = destino
+            st.session_state["_nav_menu_version"] = st.session_state.get("_nav_menu_version", 0) + 1
 
     # Viewer: radio con etiquetas IA (option_menu no admite format_func)
     if role == "viewer":
         section = st.sidebar.radio(
             "Sección",
             sections,
-            index=0,
             format_func=_nav_section_label,
             key="nav_menu_viewer",
         )
@@ -133,12 +146,14 @@ def render_sidebar():
         with st.sidebar:
             try:
                 icons = [SECTION_ICONS.get(s, "circle") for s in sections]
+                inicio = st.session_state.get("_nav_menu_inicio")
+                version = st.session_state.get("_nav_menu_version", 0)
                 section = _option_menu(
                     menu_title=None,
                     options=list(sections),
                     icons=icons,
-                    default_index=0,
-                    key="nav_menu",
+                    default_index=sections.index(inicio) if inicio in sections else 0,
+                    key=f"nav_menu_{version}",
                     styles={
                         "container": {
                             "padding": "0",
@@ -161,9 +176,9 @@ def render_sidebar():
                     },
                 )
             except Exception:
-                section = st.sidebar.radio("Sección", sections, index=0)
+                section = st.sidebar.radio("Sección", sections, key="nav_menu_radio")
     else:
-        section = st.sidebar.radio("Sección", sections, index=0)
+        section = st.sidebar.radio("Sección", sections, key="nav_menu_radio")
 
     st.sidebar.markdown("---")
 
