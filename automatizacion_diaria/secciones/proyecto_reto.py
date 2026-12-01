@@ -1,556 +1,320 @@
-"""Sección «Proyecto ReTo» del dashboard."""
+"""Portada institucional y cifras agregadas del proyecto ReTo."""
 from __future__ import annotations
 
-import sys
+import logging
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from html import escape
 from pathlib import Path
-import base64
+from zoneinfo import ZoneInfo
+
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
+from streamlit.runtime.scriptrunner import add_script_run_ctx, get_script_run_ctx
 
-_HERE = Path(__file__).resolve().parent.parent
-if str(_HERE) not in sys.path:
-    sys.path.insert(0, str(_HERE))
+from components.auth import _get_sections_for_role
+from components.buscador_datos import load_medios_con_datos
+from components.chart_style import INK, MUTED, NAVY, SUBTLE, fmt_int, fmt_pct
+from components.db_helpers import load_youtube_recorrido
+from components.layout import ir_a_seccion
+from components.ui import _logo_data_uri, _reto_asset_file
+from db_utils import postgres_configured
+from secciones.analisis_contextual import _es_alerta, _preparar_serie_semanal, load_analisis_semanal
+from secciones.categorias_odio import load_llm_stats
+from secciones.delitos_odio import load_crime_totals
+from secciones.panel_general import load_embudo, load_gold_stats
+from secciones.semaforo_diario import _norm_semaforo, load_semaforo_diario
 
-from components.ui import _is_viewer, _render_section_header, _reto_asset_file
+_LOG = logging.getLogger(__name__)
+_MADRID = ZoneInfo("Europe/Madrid")
+_TITULAR = "Medir el discurso de odio en internet para prevenirlo mejor"
+_GUION = "—"
+_CSS = " ".join(Path(__file__).with_suffix(".css").read_text(encoding="utf-8").splitlines())
 
-
-# ============================================================
-# PROYECTO ReTo – Sección institucional
-# ============================================================
-_CARD_CSS = """
-<style>
-.reto-hero {
-    background: linear-gradient(135deg, #1a3a5c 0%, #2b6cb0 100%);
-    color: white;
-    padding: 2.5rem 2rem;
-    border-radius: 12px;
-    margin-bottom: 1.5rem;
-}
-.reto-hero h1 { color: white; margin: 0 0 0.3rem 0; font-size: 2.2rem; }
-.reto-hero h3 { color: #bee3f8; margin: 0 0 1.2rem 0; font-weight: 400; }
-.reto-hero p  { color: #e2e8f0; font-size: 1.05rem; line-height: 1.6; margin: 0; }
-
-.reto-card {
-    background: #f7fafc;
-    border: 1px solid #e2e8f0;
-    border-radius: 10px;
-    padding: 1.4rem 1.5rem;
-    height: 100%;
-}
-.reto-card h4 {
-    color: #1F4E79;
-    margin: 0 0 0.8rem 0;
-    font-size: 1.05rem;
-    border-bottom: 2px solid #bee3f8;
-    padding-bottom: 0.5rem;
-}
-.reto-card ul { padding-left: 1.2rem; margin: 0; }
-.reto-card li { color: #4a5568; margin-bottom: 0.3rem; font-size: 0.95rem; }
-.reto-card .card-note {
-    color: #718096;
-    font-style: italic;
-    font-size: 0.85rem;
-    margin-top: 0.8rem;
-}
-
-.reto-flow {
-    background: #f7fafc;
-    border: 1px solid #e2e8f0;
-    border-radius: 10px;
-    padding: 1.5rem 2rem;
-    margin-bottom: 1rem;
-}
-.reto-flow-step {
-    display: flex;
-    align-items: flex-start;
-}
-.reto-flow-left {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    min-width: 44px;
-}
-.reto-flow-num {
-    width: 38px; height: 38px; border-radius: 50%;
-    background: linear-gradient(135deg, #2b6cb0, #3182ce);
-    color: white; font-weight: 700; font-size: 15px;
-    display: flex; align-items: center; justify-content: center;
-    box-shadow: 0 2px 6px rgba(43,108,176,0.3);
-    flex-shrink: 0;
-}
-.reto-flow-line {
-    width: 2px; height: 22px;
-    background: linear-gradient(180deg, #3182ce, #bee3f8);
-    margin: 0;
-}
-.reto-flow-text {
-    margin-left: 14px;
-    padding-top: 4px;
-}
-.reto-flow-text strong { color: #2d3748; font-size: 0.98rem; }
-.reto-flow-text span  { color: #718096; font-size: 0.88rem; }
-
-.reto-principle {
-    text-align: center;
-    padding: 1rem 0.8rem;
-    background: #f7fafc;
-    border: 1px solid #e2e8f0;
-    border-radius: 10px;
-    height: 100%;
-}
-.reto-principle .p-icon {
-    font-size: 1.6rem;
-    margin-bottom: 0.4rem;
-}
-.reto-principle strong { color: #2b6cb0; font-size: 0.95rem; }
-.reto-principle p { color: #718096; font-size: 0.82rem; margin: 0.3rem 0 0 0; }
-
-.reto-alert {
-    background: #ebf8ff;
-    border-left: 4px solid #3182ce;
-    padding: 0.8rem 1.2rem;
-    border-radius: 0 8px 8px 0;
-    color: #2c5282;
-    font-size: 0.95rem;
-    margin-top: 0.5rem;
-}
-
-/* Proyecto ReTo: misma altura imagen y texto (grid + fondo cover; evita fallos de img height:100% en Streamlit) */
-.reto-proyecto-top {
-    display: grid;
-    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-    align-items: stretch;
-    gap: 1.25rem;
-    margin-bottom: 1rem;
-    width: 100%;
-    max-width: 100%;
-    box-sizing: border-box;
-}
-.reto-proyecto-top__img-wrap {
-    position: relative;
-    min-width: 0;
-    min-height: 0;
-    align-self: stretch;
-    border-radius: 10px;
-    overflow: hidden;
-    box-shadow: 0 2px 10px rgba(0,0,0,0.08);
-    background-color: #edf2f7;
-}
-.reto-proyecto-top__img-wrap img {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    object-position: center;
-    display: block;
-    margin: 0;
-    padding: 0;
-}
-.reto-proyecto-top__text {
-    min-width: 0;
-    font-size: 0.95rem;
-    line-height: 1.55;
-    color: #2d3748;
-}
-.reto-proyecto-top__text p { margin: 0 0 0.65rem 0; }
-.reto-proyecto-top__text ul { margin: 0.35rem 0 0 1.1rem; padding: 0; }
-.reto-proyecto-top__text li { margin-bottom: 0.35rem; }
-.reto-proyecto-top--solo-texto {
-    grid-template-columns: minmax(0, 1fr);
-}
-.reto-proyecto-consorcio {
-    width: 100%;
-    max-width: 100%;
-    box-sizing: border-box;
-    clear: both;
-}
-.reto-proyecto-consorcio table {
-    width: 100% !important;
-    border-collapse: collapse;
-}
-</style>
-"""
+_TARJETAS = (
+    ("Panel general", "Panel general", "La foto completa: volumen, odio detectado y su evolución.", "Empieza aquí",
+     '<path d="M3 3v18h18M8 16v-4m5 4V8m5 8V5"/>'),
+    ("Categorías de odio (LLM)", "Categorías de odio", "Qué tipo de odio predomina y con qué intensidad.", "Clasificación por IA",
+     '<path d="M3 4h8l10 10-7 7L3 10z"/><circle cx="7.5" cy="8" r="1"/>'),
+    ("Ranking de medios", "Ranking de medios", "En qué medios aparece más odio en los comentarios.", "X y YouTube",
+     '<path d="M5 19v-6h4v6m1 0V5h4v14m1 0V9h4v10M3 19h18"/>'),
+    ("Análisis contextual", "Análisis contextual", "Cada semana: alertas, colectivos atacados y temas.", "Resumen semanal",
+     '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h5"/>'),
+    ("Semáforo diario", "Semáforo diario", "Alerta temprana ante cambios en la señal de odio en X.", "Actualización diaria",
+     '<rect x="7" y="2" width="10" height="20" rx="3"/><path d="M12 7h.01M12 12h.01M12 17h.01" stroke-width="3"/>'),
+    ("Términos frecuentes", "Términos frecuentes", "Las palabras de odio más repetidas, por familias.", "Mapa, nube y ranking",
+     '<path d="M4 5h16M4 10h12M4 15h16M4 20h8"/>'),
+    ("Buscador y Análisis", "Buscador y análisis", "Busca una palabra y mira cuándo, dónde y qué dice la IA.", "Para investigar",
+     '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/>'),
+    ("Dataset Gold", "Dataset validado", "Los mensajes revisados uno a uno por el equipo.", "Revisión humana",
+     '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="m8 12 3 3 5-6"/>'),
+    ("Delitos de odio (oficial)", "Delitos de odio (oficial)", "Las cifras de Interior y de la Fiscalía, año a año.", "Datos oficiales",
+     '<path d="M12 3v17m-5 1h10M4 7h16M5 8l-3 6h6l-3-6zm14 0-3 6h6l-3-6z"/>'),
+)
+_PASOS = (
+    ("Recogida", "Mensajes públicos de X y comentarios en canales de YouTube de medios."),
+    ("Limpieza y anonimización", "Se eliminan identidades y se normaliza el texto."),
+    ("Detección", "Diccionario de términos y modelos de IA señalan el posible odio."),
+    ("Revisión humana", "El equipo valida una muestra: odio, categoría e intensidad."),
+    ("Análisis", "Paneles, alertas y cruce con las estadísticas oficiales."),
+)
+_PRINCIPIOS = (
+    "Procesos documentados", "Flujos auditables", "Identidades anonimizadas",
+    "Cumplimiento normativo", "Cruce con datos oficiales", "Mejora continua",
+)
+_SOCIOS = (
+    ("CIFAL Málaga", "Coordinación", "02_cifal.png", "CIFAL"),
+    ("Fundación CIEDES", "Investigación y datos", "01_ciedes.png", "CIEDES"),
+    ("Movimiento Contra la Intolerancia (MCI)", "Concienciación y apoyo a víctimas", "06_mci.png", "MCI"),
+    ("Colegio Profesional de Periodistas de Andalucía (CPPA)", "Ética en medios", "04_cppa.png", "CPPA"),
+    ("Comité Olímpico Español (COE)", "Deporte e inclusión", "05_coe.png", "COE"),
+    ("Asociación La Guajira", "Cultura y arte", "03_laguajira.png", "LG"),
+)
 
 
-def _proyecto_consorcio_df() -> pd.DataFrame:
-    return pd.DataFrame(
-        [
-            {"Organización": "CIFAL Málaga", "Rol": "Coordinación"},
-            {"Organización": "Fundación CIEDES", "Rol": "Investigación y datos"},
-            {"Organización": "Movimiento Contra la Intolerancia (MCI)", "Rol": "Concienciación y apoyo a víctimas"},
-            {"Organización": "Colegio Profesional de Periodistas de Andalucía (CPPA)", "Rol": "Ética en medios"},
-            {"Organización": "Comité Olímpico Español (COE)", "Rol": "Deporte e inclusión"},
-            {"Organización": "Asociación La Guajira", "Rol": "Cultura y arte"},
-        ]
+def _leer(loader):
+    try:
+        if postgres_configured():
+            return loader()
+    except Exception as exc:
+        _LOG.warning("Portada: fallo en %s (%s)", loader.__name__, type(exc).__name__)
+    return None
+
+
+def _semaforo_x():
+    dias = load_semaforo_diario()
+    dias = dias.loc[dias["platform"].eq("x") & dias["fecha"].notna()].sort_values("fecha")
+    if dias.empty:
+        return "Sin datos", "", ""
+    dia = dias.iloc[-1]
+    estado = _norm_semaforo(dia["semaforo_rojo"])
+    valor, clase = {True: ("Alerta", "alerta"), False: ("Normal", "normal"), None: ("Sin datos", "")}[estado]
+    return valor, f"Último día con datos: {dia['fecha']:%d/%m/%Y}", clase
+
+
+def _ultima_semana_x():
+    semanas = _preparar_serie_semanal(load_analisis_semanal())
+    if not semanas.empty:
+        semanas = semanas.loc[semanas["semana_fin"] < pd.Timestamp(datetime.now(_MADRID).date())]
+    if semanas.empty:
+        return None
+    semana = semanas.iloc[-1]
+    porcentaje, umbral = semana["pct_odio"], semana.get("umbral_spike_pct")
+    if pd.isna(porcentaje):
+        return None
+    detalle = f"{semana['semana_inicio']:%d/%m}–{semana['semana_fin']:%d/%m}"
+    if pd.notna(umbral):
+        detalle += f" · umbral de alerta {fmt_pct(umbral, 2)}"
+    alerta = _es_alerta(semana, float("inf"))
+    return fmt_pct(porcentaje, 2), detalle, "semana-alerta" if alerta else ""
+
+
+def _ultima_clasificacion_x():
+    datos = load_llm_stats()
+    fecha = datos["ultima_fecha_x"]
+    return (datos["agregados_ultima_x"], fecha.strftime("%d/%m/%Y")) if pd.notna(fecha) else None
+
+
+def _delitos_interior():
+    totales = load_crime_totals().groupby("year")["crimes_total"].sum(min_count=1).dropna()
+    if totales.empty:
+        return None
+    anio = int(totales.index[-1])
+    cantidad, anterior = totales.loc[anio], totales.get(anio - 1)
+    detalle = "Ministerio del Interior"
+    if anterior:
+        variacion = 100 * (cantidad - anterior) / anterior
+        signo = "▲ " if variacion > 0 else "▼ " if variacion < 0 else ""
+        detalle += f" · {signo}{fmt_pct(abs(variacion))} sobre {anio - 1}"
+    return anio, fmt_int(cantidad), detalle
+
+
+def _mensajes_x():
+    embudo = load_embudo(None, None)
+    return int(embudo.loc[embudo["platform"].isin(("x", "twitter")), "procesados"].sum())
+
+
+def _comentarios_youtube():
+    return load_youtube_recorrido()["total"]
+
+
+def _mensajes_validados():
+    return load_gold_stats()["total_gold"]
+
+
+def _svg(contenido):
+    return f'<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{contenido}</svg>'
+
+
+def _cabecera_bloque(titulo, subtitulo, ancla=""):
+    atributo = f' id="{ancla}"' if ancla else ""
+    st.markdown(f'<div class="portada-titulo"{atributo}><h2>{titulo}</h2><p>{subtitulo}</p></div>', unsafe_allow_html=True)
+
+
+def _render_intro():
+    st.markdown(
+        '<span class="portada-chip">Proyecto ReTo · Andalucía · 2025–2027</span>'
+        f'<h1 class="portada-titular">{_TITULAR}</h1>'
+        '<p class="portada-entradilla">ReTo analiza la conversación pública en X y los comentarios en los canales de YouTube de los medios andaluces, la revisa con personas expertas y la cruza con las estadísticas oficiales de delitos de odio.</p>',
+        unsafe_allow_html=True,
+    )
+    with st.container(horizontal=True, gap="small"):
+        if st.button("Ver el panel general", type="primary"):
+            ir_a_seccion("Panel general")
+        if st.button("Cómo trabajamos"):
+            st.session_state["_portada_metodo"] = st.session_state.get("_portada_metodo", 0) + 1
+            st.session_state["_portada_ir_al_metodo"] = True
+            st.rerun()
+
+
+def _fila_pulso(nombre, datos):
+    valor, detalle, clase = datos or (_GUION, "", "")
+    return (
+        f'<div class="portada-fila"><div class="portada-dato"><span>{escape(nombre)}</span>'
+        f'<small>{escape(detalle)}</small></div><strong class="{clase}">{escape(valor)}</strong></div>'
     )
 
 
-def _render_proyecto_consorcio_y_actividades() -> None:
-    consorcio_df = _proyecto_consorcio_df()
-    if _is_viewer():
-        st.markdown(
-            "<h3 style='color:#1F4E79; margin:1.25rem 0 0.75rem 0;'>Consorcio y paquetes de trabajo</h3>",
-            unsafe_allow_html=True,
-        )
-        st.dataframe(consorcio_df, use_container_width=True, hide_index=True)
-        st.caption(
-            "Otros socios: Universidad de Almería, Almería Acoge, Yo Soy El Otro."
-        )
-    else:
-        st.markdown(
-            '<div class="reto-proyecto-consorcio">'
-            "<strong>Consorcio y paquetes de trabajo</strong>"
-            f"{consorcio_df.to_html(index=False, justify='center', classes=['dataframe'])}"
-            "<p>Otros socios: Universidad de Almería, Almería Acoge, Yo Soy El Otro.</p>"
-            "</div>",
-            unsafe_allow_html=True,
-        )
-
-    st.markdown("**Alcance y actividades destacadas**")
-    col_formacion, col_otras = st.columns(2)
-    with col_formacion:
-        st.markdown("**Formación y sensibilización**")
-        st.markdown(
-            "- **Fuerzas de seguridad:** capacitación para investigación y asesoramiento a víctimas "
-            "(reducción de la infra denuncia).\n"
-            "- **Periodistas y medios:** tratamiento ético, identificación de discursos de odio y lucha contra la desinformación.\n"
-            "- **Deporte:** formación de entrenadores y voluntarios en valores olímpicos, igualdad y espacios seguros.\n"
-            "- **Comunidad y jóvenes:** talleres culturales para desafiar estereotipos."
-        )
-    with col_otras:
-        st.markdown("**Otras líneas de trabajo**")
-        st.markdown(
-            "- **Tecnología e IA:** base de datos y herramientas para monitorizar el odio en redes "
-            "(incl. análisis predictivo y OSINT).\n"
-            "- **Apoyo a víctimas:** puntos de atención con asistencia legal.\n"
-            "- Eventos deportivos y culturales para cohesión social.\n"
-            "- Producción audiovisual y estudios abiertos al público."
-        )
-
-    st.caption(
-        "Los paneles siguientes de este dashboard describen el análisis digital y la metodología del componente "
-        "de monitorización; no sustituyen la información institucional completa del consorcio."
+def _render_pulso(pulso, clasificacion):
+    clasificados = (
+        (fmt_int(clasificacion[0]), f"Mensajes de X clasificados por IA el {clasificacion[1]}", "")
+        if clasificacion is not None else None
     )
+    delitos = pulso["delitos"].result()
+    titulo_delitos = f"Delitos de odio conocidos en {delitos[0]}" if delitos else "Delitos de odio conocidos"
+    filas = (
+        _fila_pulso("Semáforo de X", pulso["semaforo"].result()),
+        _fila_pulso("Odio en X la última semana", pulso["semana"].result()),
+        _fila_pulso("Última clasificación", clasificados),
+        _fila_pulso(titulo_delitos, (delitos[1], delitos[2], "") if delitos else None),
+    )
+    with st.container(key="portada-pulso"):
+        st.markdown(f'<div class="portada-pulso-titulo">El pulso de hoy</div>{"".join(filas)}', unsafe_allow_html=True)
+        if st.button("Ver el semáforo diario →", type="tertiary"):
+            ir_a_seccion("Semáforo diario")
 
 
-def _render_proyecto_intro_viewer() -> None:
-    """Introducción institucional sin portada (solo perfil visualizador)."""
-    col_quien, col_obj = st.columns(2)
-    with col_quien:
-        st.markdown(
-            """
-            <div class="reto-card">
-                <h4>Red de Tolerancia (ReTo)</h4>
-                <p style="color:#4a5568; font-size:0.95rem; line-height:1.55; margin:0;">
-                    Iniciativa estratégica europea financiada por el programa
-                    <strong>CERV-2024-CHAR-LITI</strong> de la Unión Europea, orientada a combatir
-                    el discurso y los delitos de odio en España (24 meses: junio 2025 – mayo 2027).
-                </p>
-                <p style="color:#4a5568; font-size:0.95rem; line-height:1.55; margin:0.75rem 0 0 0;">
-                    Andalucía actúa como <strong>modelo regional</strong> para su posterior
-                    replicación a nivel nacional.
-                </p>
-            </div>
-            """,
-            unsafe_allow_html=True,
+def _render_cifras(x, youtube, medios, validados, clasificacion):
+    total = fmt_int(x + youtube) if x is not None and youtube is not None else _GUION
+    cifras = (
+        (total, "mensajes recogidos", f"{fmt_int(x)} de X · {fmt_int(youtube)} de YouTube"),
+        (fmt_int(medios), "medios andaluces", "con comentarios analizados"),
+        (fmt_int(validados), "mensajes validados", "por el equipo, uno a uno"),
+        (clasificacion[1] if clasificacion else _GUION, "última actualización", "clasificación de mensajes de X"),
+    )
+    tarjetas = "".join(
+        f'<div class="portada-cifra"><strong>{valor}</strong><b>{titulo}</b><small>{detalle}</small></div>'
+        for valor, titulo, detalle in cifras
+    )
+    st.markdown(f'<div class="portada-cifras">{tarjetas}</div>', unsafe_allow_html=True)
+
+
+def _render_enlaces():
+    _cabecera_bloque("Qué puedes consultar", "Cada sección responde a una pregunta. Empieza por el panel general si es tu primera visita.")
+    disponibles = _get_sections_for_role(st.session_state.get("user_role", "viewer"))
+    with st.container(key="portada-secciones"):
+        for i, (seccion, titulo, descripcion, rotulo, icono) in enumerate(_TARJETAS):
+            if seccion not in disponibles:
+                continue
+            with st.container(key=f"portada-card-{i}"):
+                st.markdown(
+                    f'<div class="portada-enlace"><span class="portada-icono">{_svg(icono)}</span><b>{titulo}</b>'
+                    f'<p>{descripcion}</p><small>{rotulo} <span aria-hidden="true">→</span></small></div>',
+                    unsafe_allow_html=True,
+                )
+                if st.button(titulo, key=f"portada-enlace-{i}"):
+                    ir_a_seccion(seccion)
+
+
+def _render_metodo():
+    _cabecera_bloque("Cómo trabajamos", "Un proceso en cinco pasos, documentado y revisable.", "portada-metodo")
+    pasos = "".join(
+        f'<li><span>{i}</span><div><b>{titulo}</b><p>{detalle}</p></div></li>'
+        for i, (titulo, detalle) in enumerate(_PASOS, 1)
+    )
+    principios = "".join(f"<li>{principio}</li>" for principio in _PRINCIPIOS)
+    escudo = _svg('<path d="M12 2 4 5v6c0 5 4 8 8 11 4-3 8-6 8-11V5z"/><path d="m9 12 2 2 4-4"/>')
+    st.markdown(
+        f'<div class="portada-metodo"><ol class="portada-pasos">{pasos}</ol><ul class="portada-principios">{principios}</ul>'
+        f'<div class="portada-alcance"><span>{escudo}</span><p><strong>Qué no es ReTo:</strong> no vigila a personas ni genera denuncias automáticas. Trabaja con mensajes públicos y anonimizados, muestra tendencias y no tiene valor probatorio.</p></div></div>',
+        unsafe_allow_html=True,
+    )
+    if st.session_state.pop("_portada_ir_al_metodo", False):
+        evento = st.session_state["_portada_metodo"]
+        components.html(
+            f'<script>/* {evento} */ const ir=()=>window.parent.document.getElementById("portada-metodo")?.scrollIntoView(); requestAnimationFrame(ir); setTimeout(ir,150);</script>',
+            height=0,
+            width=0,
         )
-    with col_obj:
+
+
+def _logo(archivo, siglas, alt=""):
+    ruta = _reto_asset_file("logos", archivo)
+    if ruta is not None:
+        return f'<img src="{_logo_data_uri(str(ruta), max_width=180)}" alt="{alt}">'
+    return f'<span class="portada-siglas">{siglas}</span>'
+
+
+def _render_consorcio():
+    _cabecera_bloque("Quién está detrás", "Un consorcio de entidades públicas y sociales coordinado por CIFAL Málaga.")
+    socios = "".join(
+        f'<div class="portada-socio">{_logo(archivo, siglas)}<div><b>{nombre}</b><small>{rol}</small></div></div>'
+        for nombre, rol, archivo, siglas in _SOCIOS
+    )
+    st.markdown(f'<div class="portada-socios">{socios}</div>', unsafe_allow_html=True)
+    st.caption("Otros socios: Universidad de Almería, Almería Acoge y Yo Soy El Otro.")
+
+
+def _render_alcance():
+    with st.expander("Alcance y limitaciones de la plataforma"):
         st.markdown(
-            """
-            <div class="reto-card">
-                <h4>Objetivos</h4>
-                <p style="color:#2d3748; font-size:0.93rem; margin:0 0 0.5rem 0;"><strong>General</strong></p>
-                <p style="color:#4a5568; font-size:0.95rem; line-height:1.55; margin:0 0 0.85rem 0;">
-                    Crear un marco integral de colaboración entre sociedad civil, autoridades públicas
-                    y agentes comunitarios para prevenir y responder al odio.
-                </p>
-                <p style="color:#2d3748; font-size:0.93rem; margin:0 0 0.5rem 0;"><strong>Específicos</strong></p>
-                <ul style="margin:0; padding-left:1.15rem; color:#4a5568; font-size:0.95rem; line-height:1.5;">
-                    <li>Coordinación entre fuerzas del orden y organizaciones civiles.</li>
-                    <li>Recopilación de datos con herramientas avanzadas (incl. IA).</li>
-                    <li>Trabajo desde cultura, deporte y medios de comunicación.</li>
-                </ul>
-            </div>
-            """,
-            unsafe_allow_html=True,
+            "**Alcance.** ReTo analiza mensajes públicos de X sobre la actualidad y comentarios públicos en los canales de YouTube. No se accede a información privada ni a mensajes directos, y las identidades se anonimizan.\n\n"
+            "**Metodología.** La IA clasifica el discurso de odio en seis categorías. Personas expertas revisan una muestra. Los resultados describen tendencias en el contenido recogido.\n\n"
+            "**Limitaciones.** La clasificación automática puede contener errores y el volumen recogido depende de las cuotas de cada plataforma. "
+            "La recogida y el procesamiento de X y YouTube están programados a diario. La disponibilidad de nuevos datos y la revisión de las clasificaciones tienen su propio ritmo. "
+            "Los resultados sirven para la investigación y carecen de valor probatorio."
         )
-
-
-def _render_proyecto_intro_con_imagen() -> None:
-    """Bloque superior con portada + texto (admin y editor)."""
-    _portada_path = _reto_asset_file("ppt_assets", "Portada_manual_Reto.jpg")
-    _portada_b64 = ""
-    if _portada_path is not None:
-        try:
-            _portada_b64 = base64.b64encode(_portada_path.read_bytes()).decode("ascii")
-        except OSError:
-            _portada_b64 = ""
-
-    _proyecto_texto_html = """
-<div class="reto-proyecto-top__text">
-    <p><strong>Red de Tolerancia</strong> — El proyecto Red de Tolerancia (ReTo) es una iniciativa estratégica europea,
-    financiada por el programa CERV-2024-CHAR-LITI de la Unión Europea, orientada a combatir el discurso
-    y los delitos de odio en España. Con una duración de 24 meses (junio 2025 – mayo 2027), toma a Andalucía
-    como modelo regional para su posterior replicación a nivel nacional.</p>
-    <p><strong>Objetivo general</strong> — Crear un marco integral de colaboración entre la sociedad civil, autoridades públicas
-    y agentes comunitarios para fortalecer la capacidad de prevenir y responder al odio.</p>
-    <p><strong>Objetivos específicos</strong></p>
-    <ul>
-        <li>Mejorar la coordinación entre fuerzas del orden y organizaciones civiles para facilitar la denuncia.</li>
-        <li>Fomentar la recopilación de datos con herramientas avanzadas (incl. IA) para entender tendencias del odio.</li>
-        <li>Trabajar el tema desde la cultura, el deporte y los medios de comunicación.</li>
-    </ul>
-</div>
-"""
-
-    if _portada_b64:
-        _data_uri = f"data:image/png;base64,{_portada_b64}"
+    with st.expander("Actividades del proyecto"):
         st.markdown(
-            f'<div class="reto-proyecto-top">'
-            f'<div class="reto-proyecto-top__img-wrap">'
-            f'<img src="{_data_uri}" alt="Portada Manual ReTo" loading="lazy" />'
-            f"</div>{_proyecto_texto_html}</div>",
-            unsafe_allow_html=True,
+            "- Formación para fuerzas de seguridad, periodistas, entrenadores y voluntariado.\n"
+            "- Talleres y encuentros culturales y deportivos para jóvenes y comunidades.\n"
+            "- Herramientas de análisis, estudios y materiales audiovisuales abiertos.\n"
+            "- Puntos de atención y asistencia jurídica a víctimas."
         )
-    else:
-        st.markdown(
-            f'<div class="reto-proyecto-top reto-proyecto-top--solo-texto">{_proyecto_texto_html}</div>',
-            unsafe_allow_html=True,
-        )
+    st.markdown(
+        f'<div class="portada-financiacion">{_logo("07_eu.png", "UE", "Unión Europea")}'
+        '<p>Proyecto cofinanciado por la Unión Europea, programa CERV (CERV-2024-CHAR-LITI). Junio de 2025 – mayo de 2027. Andalucía actúa como modelo para su replicación en el resto de España.</p></div>',
+        unsafe_allow_html=True,
+    )
 
 
 def render_proyecto():
-    st.markdown(_CARD_CSS, unsafe_allow_html=True)
-
-    _render_section_header(
-        "Proyecto ReTo",
-        "Marco europeo CERV, consorcio y alcance del análisis digital en medios andaluces.",
-    )
-
-    if _is_viewer():
-        _render_proyecto_intro_viewer()
-    else:
-        st.markdown("<br>", unsafe_allow_html=True)
-        _render_proyecto_intro_con_imagen()
-
-    if _is_viewer():
-        with st.expander("ℹ️ Sobre esta plataforma"):
-            st.markdown(
-                """
-                **Alcance del análisis**
-                Esta plataforma monitoriza comentarios públicos en perfiles oficiales de medios
-                de comunicación andaluces en **X (Twitter)** y **YouTube**. No se accede a
-                información privada, mensajes directos ni perfiles personales.
-
-                **Metodología**
-                Los comentarios se clasifican mediante un sistema de inteligencia artificial (IA)
-                en 6 categorías de discurso de odio, validado con revisión humana experta.
-                Los resultados reflejan tendencias observadas, no un censo exhaustivo de todo
-                el contenido publicado en las plataformas.
-
-                **Limitaciones**
-                - La clasificación automática puede contener errores; los datos se revisan
-                  periódicamente por el equipo del proyecto.
-                - El volumen recogido depende de las cuotas de las APIs de cada plataforma.
-                - Los datos de X se actualizan los lunes y jueves; YouTube, con menor frecuencia.
-                - Esta herramienta es de uso investigador y no tiene valor probatorio legal.
-
-                **Proyecto**
-                ReTo es una iniciativa financiada por el programa CERV-2024-CHAR-LITI
-                de la Unión Europea. Más información en la sección *Proyecto ReTo*.
-                """
-            )
-
-    _render_proyecto_consorcio_y_actividades()
-
-    # --- Hero (sin repetir el título de página; ya está en la cabecera de sección) ---
-    st.markdown(
-        """
-        <div class="reto-hero">
-            <h2 style="color:white; margin:0 0 0.45rem 0; font-size:1.65rem; font-weight:700;">
-                Componente de monitorización digital
-            </h2>
-            <h3>Red de Tolerancia contra los delitos de odio</h3>
-            <p>
-                ReTo es una iniciativa orientada al análisis, comprensión y prevención
-                del discurso y los delitos de odio en Andalucía. Integra análisis
-                estructurado de interacciones digitales, etiquetado humano experto,
-                integración con estadísticas oficiales y desarrollo metodológico documentado.
-            </p>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    # --- Alcance y Objetivos lado a lado ---
-    c1, c2 = st.columns(2)
-    with c1:
-        st.markdown(
-            """
-            <div class="reto-card">
-                <h4>Alcance del Análisis Digital</h4>
-                <p style="color:#4a5568; font-size:0.95rem; margin:0 0 0.6rem 0;">
-                    Comentarios públicos de usuarios en contenidos de medios de
-                    comunicación andaluces previamente definidos.
-                </p>
-                <ul>
-                    <li>Perfiles oficiales de medios andaluces en <strong>YouTube</strong></li>
-                    <li>Perfiles oficiales de medios andaluces en <strong>X</strong> (Twitter)</li>
-                </ul>
-                <div class="card-note">
-                    No se accede a información privada ni perfiles cerrados.
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    with c2:
-        st.markdown(
-            """
-            <div class="reto-card">
-                <h4>Objetivos del Análisis</h4>
-                <ul>
-                    <li>Identificar patrones de hostilidad en el debate digital</li>
-                    <li>Clasificar tipologías de discurso</li>
-                    <li>Analizar intensidad y target predominante</li>
-                    <li>Detectar dinámicas recurrentes</li>
-                    <li>Generar evidencia complementaria a datos oficiales</li>
-                </ul>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-    st.markdown(
-        '<div class="reto-alert">'
-        "Este proyecto <strong>no</strong> constituye un sistema de vigilancia "
-        "de usuarios ni un mecanismo automatizado de denuncia."
-        "</div>",
-        unsafe_allow_html=True,
-    )
-
-    st.markdown("<br>", unsafe_allow_html=True)
-
-    # --- Metodología en 3 cards ---
-    st.markdown(
-        "<h3 style='color:#1F4E79; margin-bottom:0.8rem;'>Enfoque Metodológico</h3>",
-        unsafe_allow_html=True,
-    )
-    m1, m2, m3 = st.columns(3)
-    with m1:
-        st.markdown(
-            """
-            <div class="reto-card">
-                <h4>Herramientas Automatizadas</h4>
-                <ul>
-                    <li>Normalización lingüística</li>
-                    <li>Diccionario optimizado</li>
-                    <li>Detección preliminar de términos</li>
-                    <li>Filtrado de volumen</li>
-                </ul>
-                <div class="card-note">
-                    Las herramientas automatizadas no determinan la etiqueta final.
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    with m2:
-        st.markdown(
-            """
-            <div class="reto-card">
-                <h4>Etiquetado Humano Experto</h4>
-                <p style="color:#4a5568; font-size:0.93rem; margin:0 0 0.5rem 0;">
-                    Clasificación final por anotadores formados (Manual ReTo):
-                </p>
-                <ul>
-                    <li>ODIO / NO ODIO / DUDOSO</li>
-                    <li>Categoría</li>
-                    <li>Intensidad</li>
-                    <li>Humor</li>
-                </ul>
-                <div class="card-note">
-                    La evaluación humana es el elemento central del proceso.
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    with m3:
-        st.markdown(
-            """
-            <div class="reto-card">
-                <h4>Registro y Trazabilidad</h4>
-                <ul>
-                    <li>Auditoría del etiquetado</li>
-                    <li>Registro de lotes de procesamiento</li>
-                    <li>Anonimización irreversible (hashing)</li>
-                    <li>Documentación completa del flujo técnico</li>
-                </ul>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-    st.markdown("<br>", unsafe_allow_html=True)
-
-    # --- Flujo visual ---
-    st.markdown(
-        "<h3 style='color:#1F4E79; margin-bottom:0.8rem;'>Flujo Metodológico</h3>",
-        unsafe_allow_html=True,
-    )
-    flow_steps = [
-        ("1", "Captura de Comentarios", "Recolección de datos públicos de YouTube y X"),
-        ("2", "Preprocesamiento Automatizado", "Normalización + Diccionario + Filtrado"),
-        ("3", "Pre-etiquetado Técnico", "Selección de candidatos"),
-        ("4", "Etiquetado Humano Experto", "ODIO / NO ODIO / DUDOSO + Categoría + Intensidad"),
-        ("5", "Integración en Base de Datos", "PostgreSQL + Audit Log"),
-        ("6", "Análisis y Visualización", "Dashboards + Cruce con datos oficiales"),
-    ]
-    flow_html = '<div class="reto-flow">'
-    for i, (num, title, desc) in enumerate(flow_steps):
-        flow_html += (
-            '<div class="reto-flow-step">'
-            '<div class="reto-flow-left">'
-            f'<div class="reto-flow-num">{num}</div>'
-        )
-        if i < len(flow_steps) - 1:
-            flow_html += '<div class="reto-flow-line">&nbsp;</div>'
-        flow_html += (
-            "</div>"
-            '<div class="reto-flow-text">'
-            f"<strong>{title}</strong><br>"
-            f"<span>{desc}</span>"
-            "</div></div>"
-        )
-    flow_html += "</div>"
-    st.markdown(flow_html, unsafe_allow_html=True)
-
-    st.markdown("<br>", unsafe_allow_html=True)
-
-    # --- Principios ---
-    st.markdown(
-        "<h3 style='color:#1F4E79; margin-bottom:0.8rem;'>Principios del Proyecto</h3>",
-        unsafe_allow_html=True,
-    )
-    principles = [
-        ("Rigor metodológico", "Procesos documentados y replicables"),
-        ("Transparencia", "Flujos abiertos y auditables"),
-        ("Protección de datos", "Cumplimiento normativo estricto"),
-        ("Anonimización estricta", "Hashing irreversible de identidades"),
-        ("Complementariedad", "Integración con estadísticas institucionales"),
-        ("Mejora continua", "Iteración permanente del marco analítico"),
-    ]
-    p_cols = st.columns(3)
-    for idx, (title, desc) in enumerate(principles):
-        with p_cols[idx % 3]:
-            st.markdown(
-                f"""
-                <div class="reto-principle">
-                    <strong>{title}</strong>
-                    <p>{desc}</p>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+    variables = f"--portada-ink:{INK};--portada-navy:{NAVY};--portada-muted:{MUTED};--portada-subtle:{SUBTLE}"
+    with st.container(key="portada"):
+        st.markdown(f"<style>.st-key-portada{{{variables}}}{_CSS}</style>", unsafe_allow_html=True)
+        with st.container(key="portada-hero"):
+            intro, pulso = st.columns([3, 2], gap="medium")
+            with intro:
+                _render_intro()
+            contexto = get_script_run_ctx()
+            # Los loaders son independientes, de solo lectura y comparten la caché del dashboard.
+            with ThreadPoolExecutor(
+                max_workers=5, initializer=add_script_run_ctx, initargs=(None, contexto)
+            ) as pool:
+                fuentes = {
+                    "semaforo": _semaforo_x, "semana": _ultima_semana_x,
+                    "clasificacion": _ultima_clasificacion_x, "delitos": _delitos_interior,
+                    "x": _mensajes_x, "youtube": _comentarios_youtube,
+                    "medios": load_medios_con_datos, "validados": _mensajes_validados,
+                }
+                datos = {clave: pool.submit(_leer, loader) for clave, loader in fuentes.items()}
+                clasificacion = datos["clasificacion"].result()
+                with pulso:
+                    _render_pulso(datos, clasificacion)
+                x, youtube, medios, validados = (datos[k].result() for k in ("x", "youtube", "medios", "validados"))
+        _render_cifras(x, youtube, medios, validados, clasificacion)
+        _render_enlaces()
+        _render_metodo()
+        _render_consorcio()
+        _render_alcance()

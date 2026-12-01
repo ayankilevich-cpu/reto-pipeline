@@ -81,7 +81,7 @@ st.set_page_config(
     page_title="RETO — Dashboard",
     page_icon="🛡️",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="auto",
 )
 st.set_option("client.showErrorDetails", "none")
 
@@ -172,6 +172,7 @@ def _precalentar_cache() -> None:
     la primera visita del viewer (sin filtros aplicados). Best-effort —
     un fallo individual no detiene el resto.
     """
+    from components.buscador_datos import load_medios_con_datos
     from components.db_helpers import _load_valid_media_map, load_filter_options, load_gold_full, load_youtube_recorrido
     from secciones.panel_general import (
         load_kpis, load_embudo, _load_panel_combined,
@@ -193,25 +194,26 @@ def _precalentar_cache() -> None:
 
     filtros_frecuentes = filtros_terminos()
     llamadas = [
+        ("load_semaforo_diario",          lambda: load_semaforo_diario()),
+        ("load_analisis_semanal",         lambda: load_analisis_semanal()),
+        ("load_llm_stats",                lambda: load_llm_stats()),
+        ("load_crime_totals",             lambda: load_crime_totals()),
+        ("load_medios_con_datos",         lambda: load_medios_con_datos()),
+        ("load_youtube_recorrido",        lambda: load_youtube_recorrido()),
+        ("load_embudo",                   lambda: load_embudo(None, None)),
+        ("load_gold_stats",               lambda: load_gold_stats()),
         ("load_filter_options",           lambda: load_filter_options(False)),
         ("load_kpis",                     lambda: load_kpis(False, None, None)),
-        ("load_embudo",                   lambda: load_embudo(None, None)),
         ("_load_panel_combined",          lambda: _load_panel_combined(None, None)),
-        ("load_gold_stats",               lambda: load_gold_stats()),
         ("load_matriz_confusion",         lambda: load_matriz_confusion()),
-        ("load_llm_stats",                lambda: load_llm_stats()),
         ("load_categorias",               lambda: load_categorias(_SOLO_X, None, None)),
         ("load_intensidad_por_categoria", lambda: load_intensidad_por_categoria(_SOLO_X, None, None)),
         ("load_resultado_clasificacion",  lambda: load_resultado_clasificacion(_SOLO_X, None)),
-        ("load_youtube_recorrido",        lambda: load_youtube_recorrido()),
         ("load_ranking_medios",           lambda: load_ranking_medios(fecha_desde=None, fecha_hasta=None)),
         ("_load_valid_media_map",         lambda: _load_valid_media_map()),
-        ("load_analisis_semanal",         lambda: load_analisis_semanal()),
-        ("load_semaforo_diario",          lambda: load_semaforo_diario()),
         ("load_terminos",                 lambda: load_terminos(**filtros_frecuentes)),
         ("compute_terminos_counter",      lambda: compute_terminos_counter(**filtros_frecuentes, filtro_neutros=True)),
         ("load_gold_full",                lambda: load_gold_full()),
-        ("load_crime_totals",             lambda: load_crime_totals()),
         ("load_crime_solved",             lambda: load_crime_solved()),
         ("load_authors_age",              lambda: load_authors_age()),
         ("load_investigations_sex",       lambda: load_investigations_sex()),
@@ -318,7 +320,7 @@ def main() -> None:
     section_changed = prev_section != section
     st.session_state["_nav_section"] = section
 
-    # Proyecto ReTo no usa BD; el resto sí (evita bloqueo 30 min sin secrets)
+    # La portada sigue disponible aunque falten las cifras de la base de datos.
     t = _time.perf_counter()
     if section != "Proyecto ReTo" and not _ensure_db_connection():
         _tlog("main._ensure_db_connection (FALLÓ)", t)
