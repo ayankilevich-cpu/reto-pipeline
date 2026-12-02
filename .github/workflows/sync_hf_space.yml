@@ -1,0 +1,121 @@
+name: Sincronizar Space de Hugging Face
+
+# Cada push a main que toque el dashboard se lleva al Space público de HF
+# (aleyanki13/proyectoreto), que es el que se ve en la web de CIEDES.
+# El script reaplica lo propio del Space (GA4 e idioma ES/EN) y se detiene sin
+# publicar si algo no cuadra: anclajes de los bloques [HF Space], sintaxis,
+# rutas locales o secretos en el código, o módulos que no importan.
+#
+# Requiere el secret HF_TOKEN (token de Hugging Face con permiso Write).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'automatizacion_diaria/dashboard.py'
+      - 'automatizacion_diaria/secciones/**'
+      - 'automatizacion_diaria/components/**'
+      - 'automatizacion_diaria/anotacion_t24.py'
+      - 'automatizacion_diaria/contexto_resumen_limpieza.py'
+      - 'automatizacion_diaria/criterio_etiquetado.py'
+      - 'automatizacion_diaria/semaforo_diario.py'
+      - 'automatizacion_diaria/db_utils.py'
+      - 'automatizacion_diaria/medios_validos.json'
+      - 'automatizacion_diaria/terminos_exclusion_oficial.py'
+      - 'automatizacion_diaria/terminos_excluidos_visualizacion.json'
+      - '.github/scripts/sync_desde_cloud.sh'
+      - '.github/workflows/sync_hf_space.yml'
+  workflow_dispatch: {}  # permite lanzarlo a mano desde la pestaña Actions
+
+# Nunca dos sincronizaciones a la vez; si llegan varios pushes seguidos, se encolan.
+concurrency:
+  group: sync-hf-space
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HF_SPACE: aleyanki13/proyectoreto
+      HF_DIR: ${{ github.workspace }}/hf-space
+      RETO_SRC: ${{ github.workspace }}/automatizacion_diaria
+
+    steps:
+      - name: Checkout reto-pipeline
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'  # la misma que el Dockerfile del Space
+
+      - name: Clonar el Space (sin descargar imágenes de Git LFS)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GIT_LFS_SKIP_SMUDGE: '1'
+        run: |
+          if [ -z "$HF_TOKEN" ]; then
+            echo "::error::Falta el secret HF_TOKEN en Settings → Secrets and variables → Actions."
+            exit 1
+          fi
+          git clone --depth 20 "https://user:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE}" "$HF_DIR"
+          git -C "$HF_DIR" config user.name "reto-pipeline (GitHub Actions)"
+          git -C "$HF_DIR" config user.email "actions@github.com"
+
+      - name: Copiar el código y reaplicar lo propio del Space
+        env:
+          # El mensaje del commit va por variable de entorno, no interpolado en el script.
+          MENSAJE_ORIGEN: ${{ github.event.head_commit.message }}
+        run: |
+          primera_linea="$(printf '%s' "${MENSAJE_ORIGEN:-sincronización manual}" | head -n 1 | cut -c1-120)"
+          bash .github/scripts/sync_desde_cloud.sh --commit \
+            "Sync desde reto-pipeline ${GITHUB_SHA::7}: ${primera_linea}"
+
+      - name: Comprobar que no hay nada que publicar
+        id: estado
+        run: |
+          pendientes="$(git -C "$HF_DIR" rev-list --count "@{u}..HEAD")"
+          echo "pendientes=$pendientes" >> "$GITHUB_OUTPUT"
+          if [ "$pendientes" = "0" ]; then
+            echo "El Space ya estaba al día: no se publica nada."
+          fi
+
+      - name: Instalar las dependencias del Space
+        if: steps.estado.outputs.pendientes != '0'
+        run: pip install -r "$HF_DIR/requirements.txt"
+
+      - name: Comprobar que todos los módulos del Space importan
+        if: steps.estado.outputs.pendientes != '0'
+        working-directory: ${{ env.HF_DIR }}/automatizacion_diaria
+        run: |
+          python - <<'EOF'
+          import importlib, sys
+          from pathlib import Path
+          sys.path.insert(0, ".")
+          modulos = (
+              ["components." + p.stem for p in sorted(Path("components").glob("*.py"))]
+              + ["secciones." + p.stem for p in sorted(Path("secciones").glob("*.py"))]
+              + ["i18n", "db_utils", "semaforo_diario", "criterio_etiquetado",
+                 "anotacion_t24", "contexto_resumen_limpieza", "terminos_exclusion_oficial"]
+          )
+          fallos = []
+          for m in modulos:
+              try:
+                  importlib.import_module(m)
+              except Exception as e:  # noqa: BLE001
+                  fallos.append(f"{m}: {type(e).__name__}: {e}")
+          print(f"{len(modulos)} módulos comprobados, {len(fallos)} fallos")
+          if fallos:
+              print("\n".join(fallos))
+              sys.exit(1)
+          EOF
+
+      - name: Publicar en el Space
+        if: steps.estado.outputs.pendientes != '0'
+        run: |
+          git -C "$HF_DIR" push origin HEAD
+          echo "Publicado en https://huggingface.co/spaces/${HF_SPACE} (el Space tarda unos minutos en reconstruirse)."
