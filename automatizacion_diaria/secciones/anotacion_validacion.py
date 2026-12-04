@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import re
 from contextlib import contextmanager
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 
 _HERE = Path(__file__).resolve().parent.parent
@@ -399,14 +400,6 @@ def _ann_kpi_ensure(key: str, sig: tuple, loader) -> dict:
     return data
 
 
-def _ann_kpi_ensure_supervision(period: str) -> dict:
-    data = _ann_kpi_ensure(
-        _KPI_SUPERVISION,
-        (period,),
-        lambda: _load_admin_annotation_supervision(period),
-    )
-    return _normalize_supervision_data(data)
-
 
 def _normalize_supervision_data(data: dict) -> dict:
     """Unifica claves/columnas viejas («YT Odio», «Anot. YT») → «Anotaciones YT».
@@ -534,37 +527,6 @@ def _ann_kpi_bump_vllm_x(annotator: str) -> None:
     k["pct_avance"] = (k["total_validados"] / tot * 100) if tot else 0
     _ann_kpi_bump_supervision("LLM X", annotator)
 
-
-def _ann_render_supervision_from_state(period: str) -> None:
-    """Tarjetas Anotaciones YT / Art.510 / LLM YT / LLM X + tabla por anotador."""
-    data = _ann_kpi_ensure_supervision(period)
-    summary = data.get("summary", {})
-    by_annotator = data.get("by_annotator", pd.DataFrame())
-
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric(
-        "Anotaciones YT",
-        f"{summary.get('Anotaciones YT', 0):,}",
-        help="Mensajes anotados en la cola de odio YouTube (incluye Odio, No Odio y Dudoso).",
-    )
-    c2.metric("Art. 510", f"{summary.get('Art.510', 0):,}")
-    c3.metric("LLM YouTube", f"{summary.get('LLM YT', 0):,}")
-    c4.metric("LLM X", f"{summary.get('LLM X', 0):,}")
-
-    st.markdown("**Detalle por anotador**")
-    if by_annotator is not None and isinstance(by_annotator, pd.DataFrame) and not by_annotator.empty:
-        # Orden de columnas estable y con el nombre visible unificado.
-        cols = ["Anotador", *[c for c in _SUPERVISION_COLS if c in by_annotator.columns]]
-        if "Total" in by_annotator.columns:
-            cols.append("Total")
-        st.dataframe(tabla_publica(by_annotator[cols]), use_container_width=True, hide_index=True)
-    else:
-        st.info("No hay anotaciones registradas en el periodo seleccionado.")
-    st.caption(
-        "Los conteos son anotaciones hechas en el periodo (Odio + No Odio + Dudoso / "
-        "equivalentes en cada cola), no solo las marcadas como odio. "
-        "Se actualizan al Guardar en esta pestaña."
-    )
 
 
 def _ann_render_kpis_yt(annotator: str, period: str) -> dict:
@@ -794,113 +756,451 @@ def _fetch_llm_labels_for_uuid(message_uuid: str) -> tuple:
 
 def _period_to_sql_date(period: str) -> str:
     """
-    period in ('day', 'week', 'month')
-    Devuelve la fecha mínima como string ISO para usar en queries.
+    period in ('all', 'day', 'week', 'month')
+    Devuelve la fecha mínima como string ISO para usar en queries con >= .
+    'all' devuelve '1990-01-01' (anterior a cualquier dato real).
     """
     today = date.today()
     if period == "week":
         return (today - timedelta(days=7)).isoformat()
     if period == "month":
         return (today - timedelta(days=30)).isoformat()
+    if period == "all":
+        return "1990-01-01"
     return today.isoformat()
 
 
-@st.cache_data(ttl=3600)
-def _load_admin_annotation_supervision(period: str) -> dict:
-    """Carga conteos de anotación por subsección y anotador para el panel admin/editor."""
-    fecha_desde = _period_to_sql_date(period)
-    empty_df = pd.DataFrame(
-        columns=["Anotador", "Anotaciones YT", "Art.510", "LLM YT", "LLM X", "Total"]
+def _resumen_period_param(period: str):
+    """None para 'all' (usar con IS NULL en SQL); ISO date string para el resto."""
+    if period == "all":
+        return None
+    return _period_to_sql_date(period)
+
+
+_SQL_RESUMEN_COLAS = """
+    WITH gc AS (
+        SELECT
+            g.message_uuid,
+            g.y_odio_bin,
+            vm.annotator_id,
+            vm.annotation_date,
+            vm.coincide_con_llm,
+            CASE
+                WHEN g.label_source = 'human_t24'                              THEN 'T2.4'
+                WHEN g.label_source = 'human_explicit'
+                     AND pm.platform = 'youtube'                               THEN 'Anotación YT'
+                WHEN g.label_source = 'llm_validated'
+                     AND pm.platform = 'youtube'                               THEN 'LLM YT'
+                WHEN g.label_source = 'llm_validated'
+                     AND pm.platform IN ('x', 'twitter')                       THEN 'LLM X'
+                ELSE 'Otros'
+            END AS cola
+        FROM processed.gold_dataset g
+        LEFT JOIN processed.mensajes pm USING (message_uuid)
+        LEFT JOIN processed.validaciones_manuales vm USING (message_uuid)
+        WHERE %(fecha)s IS NULL
+           OR vm.annotation_date >= %(fecha)s::date
     )
+    SELECT
+        cola,
+        COUNT(DISTINCT message_uuid)                                        AS mensajes,
+        COALESCE(ROUND(AVG(y_odio_bin::float) * 100, 1), 0)                 AS pct_odio,
+        COUNT(DISTINCT annotator_id)                                        AS anotadores,
+        MAX(annotation_date)                                                AS ultima_fecha,
+        CASE WHEN COUNT(coincide_con_llm) > 0
+             THEN ROUND(AVG(coincide_con_llm::int::float) * 100, 1)
+             ELSE NULL END                                                  AS pct_coincide
+    FROM gc
+    WHERE annotation_date IS NOT NULL OR %(fecha)s IS NULL
+    GROUP BY cola
+"""
 
-    queries = {
-        "Anotaciones YT": """
-            SELECT vm.annotator_id, COUNT(*) AS n
-            FROM processed.validaciones_manuales vm
-            JOIN processed.mensajes pm USING (message_uuid)
-            JOIN processed.gold_dataset g USING (message_uuid)
-            WHERE pm.platform = 'youtube'
-              AND g.label_source = 'human_explicit'
-              AND vm.annotation_date >= %s
-            GROUP BY vm.annotator_id
-        """,
-        "LLM YT": """
-            SELECT vm.annotator_id, COUNT(*) AS n
-            FROM processed.validaciones_manuales vm
-            JOIN processed.mensajes pm USING (message_uuid)
-            JOIN processed.gold_dataset g USING (message_uuid)
-            WHERE pm.platform = 'youtube'
-              AND g.label_source = 'llm_validated'
-              AND vm.annotation_date >= %s
-            GROUP BY vm.annotator_id
-        """,
-        "LLM X": """
-            SELECT vm.annotator_id, COUNT(*) AS n
-            FROM processed.validaciones_manuales vm
-            JOIN processed.mensajes pm USING (message_uuid)
-            JOIN processed.gold_dataset g USING (message_uuid)
-            WHERE pm.platform IN ('x', 'twitter')
-              AND g.label_source = 'llm_validated'
-              AND vm.annotation_date >= %s
-            GROUP BY vm.annotator_id
-        """,
-        "Art.510": """
-            SELECT annotator_id, COUNT(*) AS n
-            FROM processed.validacion_art510_humana
-            WHERE annotation_date >= %s
-            GROUP BY annotator_id
-        """,
+_SQL_RESUMEN_GLOBAL = """
+    WITH gf AS (
+        SELECT
+            g.message_uuid,
+            g.y_odio_bin,
+            vm.annotator_id,
+            vm.annotation_date
+        FROM processed.gold_dataset g
+        LEFT JOIN processed.validaciones_manuales vm USING (message_uuid)
+        WHERE %(fecha)s IS NULL
+           OR vm.annotation_date >= %(fecha)s::date
+    )
+    SELECT
+        COUNT(DISTINCT message_uuid)                            AS total_mensajes,
+        COALESCE(ROUND(AVG(y_odio_bin::float) * 100, 1), 0)    AS pct_odio,
+        COUNT(DISTINCT annotator_id)                            AS anotadores,
+        MAX(annotation_date)                                    AS ultima_fecha
+    FROM gf
+    WHERE annotation_date IS NOT NULL OR %(fecha)s IS NULL
+"""
+
+_SQL_RESUMEN_ART510 = """
+    SELECT COUNT(*) AS n FROM processed.validacion_art510_humana
+    WHERE %(fecha)s IS NULL OR annotation_date >= %(fecha)s::date
+"""
+
+_SQL_RESUMEN_POR_ANN = """
+    WITH vm_colas AS (
+        SELECT
+            vm.annotator_id,
+            SUM(CASE WHEN g.label_source = 'human_explicit'
+                      AND pm.platform = 'youtube'                 THEN 1 ELSE 0 END) AS ann_yt,
+            SUM(CASE WHEN g.label_source = 'llm_validated'
+                      AND pm.platform = 'youtube'                 THEN 1 ELSE 0 END) AS llm_yt,
+            SUM(CASE WHEN g.label_source = 'llm_validated'
+                      AND pm.platform IN ('x','twitter')          THEN 1 ELSE 0 END) AS llm_x
+        FROM processed.validaciones_manuales vm
+        JOIN processed.gold_dataset g USING (message_uuid)
+        JOIN processed.mensajes pm USING (message_uuid)
+        WHERE g.label_source != 'human_t24'
+          AND (%(fecha)s IS NULL OR vm.annotation_date >= %(fecha)s::date)
+        GROUP BY vm.annotator_id
+    ),
+    t24_colas AS (
+        SELECT annotator_id, COUNT(*) AS t24
+        FROM processed.anotacion_t24
+        WHERE %(fecha)s IS NULL OR annotation_ts::date >= %(fecha)s::date
+        GROUP BY annotator_id
+    ),
+    todos AS (
+        SELECT annotator_id FROM vm_colas
+        UNION
+        SELECT annotator_id FROM t24_colas
+    )
+    SELECT
+        t.annotator_id,
+        COALESCE(b.t24, 0)    AS "T2.4",
+        COALESCE(a.ann_yt, 0) AS "Anotación YT",
+        COALESCE(a.llm_yt, 0) AS "LLM YT",
+        COALESCE(a.llm_x, 0)  AS "LLM X",
+        COALESCE(b.t24, 0) + COALESCE(a.ann_yt, 0)
+            + COALESCE(a.llm_yt, 0) + COALESCE(a.llm_x, 0) AS "Total"
+    FROM todos t
+    LEFT JOIN vm_colas a ON t.annotator_id = a.annotator_id
+    LEFT JOIN t24_colas b ON t.annotator_id = b.annotator_id
+    ORDER BY "Total" DESC
+"""
+
+_SQL_RESUMEN_SEMANAL = """
+    WITH weeks AS (
+        SELECT generate_series(
+            date_trunc('week', CURRENT_DATE - INTERVAL '11 weeks')::date,
+            date_trunc('week', CURRENT_DATE)::date,
+            INTERVAL '1 week'
+        )::date AS semana
+    ),
+    vm_weekly AS (
+        SELECT
+            date_trunc('week', vm.annotation_date)::date AS semana,
+            CASE
+                WHEN g.label_source = 'human_explicit'
+                     AND pm.platform = 'youtube'          THEN 'Anotación YT'
+                WHEN g.label_source = 'llm_validated'
+                     AND pm.platform = 'youtube'          THEN 'LLM YT'
+                WHEN g.label_source = 'llm_validated'
+                     AND pm.platform IN ('x','twitter')   THEN 'LLM X'
+                ELSE 'Otros'
+            END AS cola,
+            COUNT(*) AS n
+        FROM processed.validaciones_manuales vm
+        JOIN processed.gold_dataset g USING (message_uuid)
+        JOIN processed.mensajes pm USING (message_uuid)
+        WHERE g.label_source != 'human_t24'
+          AND vm.annotation_date >= CURRENT_DATE - INTERVAL '11 weeks'
+          AND (%(fecha)s IS NULL OR vm.annotation_date >= %(fecha)s::date)
+        GROUP BY 1, 2
+    ),
+    t24_weekly AS (
+        SELECT
+            date_trunc('week',
+                annotation_ts AT TIME ZONE 'Europe/Madrid')::date AS semana,
+            'T2.4' AS cola,
+            COUNT(*) AS n
+        FROM processed.anotacion_t24
+        WHERE annotation_ts >= NOW() - INTERVAL '11 weeks'
+          AND (%(fecha)s IS NULL OR
+               (annotation_ts AT TIME ZONE 'Europe/Madrid')::date >= %(fecha)s::date)
+        GROUP BY 1
+    ),
+    all_weekly AS (
+        SELECT * FROM vm_weekly
+        UNION ALL
+        SELECT * FROM t24_weekly
+    ),
+    colas(cola) AS (
+        VALUES ('T2.4'),('Anotación YT'),('LLM YT'),('LLM X'),('Otros')
+    )
+    SELECT
+        w.semana,
+        c.cola,
+        COALESCE(aw.n, 0) AS n
+    FROM weeks w
+    CROSS JOIN colas c
+    LEFT JOIN all_weekly aw ON aw.semana = w.semana AND aw.cola = c.cola
+    ORDER BY w.semana, c.cola
+"""
+
+_SQL_RESUMEN_T24 = """
+    SELECT
+        (SELECT COUNT(*) FROM processed.anotacion_t24
+         WHERE %(fecha)s IS NULL OR annotation_ts::date >= %(fecha)s::date)
+            AS total_anotaciones,
+        (SELECT COUNT(DISTINCT message_uuid) FROM processed.anotacion_t24
+         WHERE %(fecha)s IS NULL OR annotation_ts::date >= %(fecha)s::date)
+            AS mensajes_anotados,
+        (SELECT COUNT(*) FROM processed.muestra_t24)
+            AS total_muestra,
+        (SELECT COUNT(*) FROM processed.muestra_t24 WHERE doble_anotacion)
+            AS total_doble,
+        (SELECT COUNT(*) FROM (
+            SELECT message_uuid FROM processed.anotacion_t24
+            WHERE %(fecha)s IS NULL OR annotation_ts::date >= %(fecha)s::date
+            GROUP BY message_uuid HAVING COUNT(*) >= 2
+         ) _x) AS dobles_completas,
+        (SELECT COUNT(*) FROM processed.anotacion_t24
+         WHERE sumado_a_gold = TRUE
+           AND (%(fecha)s IS NULL OR annotation_ts::date >= %(fecha)s::date))
+            AS sumado_a_gold
+"""
+
+# Colores por cola (evolución semanal)
+_COLA_COLORS = {
+    "T2.4":          "#1F4E79",
+    "Anotación YT":  "#C0392B",
+    "LLM YT":        "#F4A460",
+    "LLM X":         "#2E86C1",
+    "Otros":         "#95A5A6",
+}
+_COLA_ORDER = ["T2.4", "Anotación YT", "LLM YT", "LLM X", "Otros"]
+
+
+@st.cache_data(ttl=600)
+def load_resumen_anotacion(period: str) -> dict:
+    """Carga el resumen completo de todas las colas de anotación."""
+    fecha = _resumen_period_param(period)
+    params = {"fecha": fecha}
+
+    result: dict = {
+        "por_cola":    pd.DataFrame(),
+        "global_kpis": {"total_mensajes": 0, "pct_odio": 0.0, "anotadores": 0, "ultima_fecha": "—"},
+        "n_art510":    0,
+        "por_anotador": pd.DataFrame(),
+        "evolucion":   pd.DataFrame(),
+        "t24_stats":   None,
     }
-
-    summary: Dict[str, int] = {}
-    frames: Dict[str, pd.DataFrame] = {}
 
     try:
         with _pooled_conn() as conn:
-            for subsection, sql in queries.items():
-                df = pd.read_sql(sql, conn, params=(fecha_desde,))
-                if df.empty:
-                    summary[subsection] = 0
-                    continue
-                ann_col = "annotator_id" if "annotator_id" in df.columns else df.columns[0]
-                df = df.rename(columns={ann_col: "Anotador", "n": subsection})
-                summary[subsection] = int(df[subsection].sum())
-                frames[subsection] = df[["Anotador", subsection]]
+            result["por_cola"] = pd.read_sql(_SQL_RESUMEN_COLAS, conn, params=params)
+            df_g = pd.read_sql(_SQL_RESUMEN_GLOBAL, conn, params=params)
+            df_a = pd.read_sql(_SQL_RESUMEN_ART510, conn, params=params)
 
-        by_annotator = empty_df.copy()
-        for subsection, df_sub in frames.items():
-            if df_sub.empty:
-                continue
-            if by_annotator.empty:
-                by_annotator = df_sub.copy()
-            else:
-                by_annotator = by_annotator.merge(
-                    df_sub, on="Anotador", how="outer"
-                )
-
-        if not by_annotator.empty:
-            for col in ("Anotaciones YT", "Art.510", "LLM YT", "LLM X"):
-                if col not in by_annotator.columns:
-                    by_annotator[col] = 0
-            by_annotator = by_annotator.fillna(0)
-            for col in ("Anotaciones YT", "Art.510", "LLM YT", "LLM X"):
-                by_annotator[col] = by_annotator[col].astype(int)
-            by_annotator["Total"] = (
-                by_annotator["Anotaciones YT"]
-                + by_annotator["Art.510"]
-                + by_annotator["LLM YT"]
-                + by_annotator["LLM X"]
-            )
-            by_annotator = by_annotator.sort_values("Total", ascending=False)
-        else:
-            by_annotator = empty_df
-
-        return {"summary": summary, "by_annotator": by_annotator}
+        if not df_g.empty:
+            g = df_g.iloc[0]
+            ultima = g.get("ultima_fecha")
+            result["global_kpis"] = {
+                "total_mensajes": int(g.get("total_mensajes") or 0),
+                "pct_odio":       float(g.get("pct_odio") or 0),
+                "anotadores":     int(g.get("anotadores") or 0),
+                "ultima_fecha":   (
+                    pd.to_datetime(ultima).strftime("%d/%m/%Y")
+                    if ultima is not None and pd.notna(ultima) else "—"
+                ),
+            }
+        result["n_art510"] = int(df_a.iloc[0]["n"]) if not df_a.empty else 0
     except Exception:
-        return {
-            "summary": {k: 0 for k in queries},
-            "by_annotator": empty_df,
-        }
+        pass
+
+    try:
+        with _pooled_conn() as conn:
+            result["por_anotador"] = pd.read_sql(_SQL_RESUMEN_POR_ANN, conn, params=params)
+    except Exception:
+        pass
+
+    try:
+        with _pooled_conn() as conn:
+            result["evolucion"] = pd.read_sql(_SQL_RESUMEN_SEMANAL, conn, params=params)
+    except Exception:
+        pass
+
+    try:
+        with _pooled_conn() as conn:
+            df_t24 = pd.read_sql(_SQL_RESUMEN_T24, conn, params=params)
+        if not df_t24.empty:
+            result["t24_stats"] = {k: int(v or 0) for k, v in df_t24.iloc[0].items()}
+    except Exception:
+        pass
+
+    return result
+
+
+def _render_resumen_anotacion(annotator: str) -> None:
+    """Pestaña Resumen: estado acumulado de todas las colas de anotación."""
+    from components.chart_style import (
+        encabezado_grafico, fmt_int, fmt_pct, kpi_tarjetas, nota_fuente, tarjeta,
+    )
+
+    # --- Selector de periodo ---
+    period = st.radio(
+        "Periodo",
+        options=["all", "month", "week", "day"],
+        format_func=lambda x: {
+            "all":   "Todo el proyecto",
+            "month": "Último mes",
+            "week":  "Última semana",
+            "day":   "Hoy",
+        }[x],
+        horizontal=True,
+        key="supervision_period",
+    )
+
+    # Invalidar caché del resumen cuando cambia el periodo
+    _prev = st.session_state.get("_kpi_supervision_period_applied")
+    if _prev != period:
+        load_resumen_anotacion.clear()
+        st.session_state["_kpi_supervision_period_applied"] = period
+
+    datos = load_resumen_anotacion(period)
+    por_cola     = datos["por_cola"]
+    kpis_g       = datos["global_kpis"]
+    t24_stats    = datos.get("t24_stats")
+    por_anotador = datos["por_anotador"]
+    evolucion    = datos["evolucion"]
+    n_art510     = datos.get("n_art510", 0)
+
+    # --- Tarjetas KPI ---
+    encabezado_grafico("Estado del proyecto de anotación")
+    kpi_tarjetas([
+        ("Mensajes validados",  fmt_int(kpis_g["total_mensajes"]), "Gold dataset"),
+        ("Odio confirmado",     fmt_pct(kpis_g["pct_odio"]),       "del total validado"),
+        ("Anotadores activos",  fmt_int(kpis_g["anotadores"]),     "en el periodo"),
+        ("Última anotación",    kpis_g["ultima_fecha"],            ""),
+    ])
+    st.divider()
+
+    # --- Por cola ---
+    encabezado_grafico("Por cola de anotación")
+    if por_cola.empty:
+        st.info("No hay datos en el periodo seleccionado.")
+    else:
+        df_tabla = (
+            por_cola
+            .set_index("cola")
+            .reindex([c for c in _COLA_ORDER if c in por_cola["cola"].values])
+            .reset_index()
+        )
+        rows = []
+        for _, r in df_tabla.iterrows():
+            ult_f = (
+                pd.to_datetime(r["ultima_fecha"]).strftime("%d/%m/%Y")
+                if pd.notna(r.get("ultima_fecha")) else "—"
+            )
+            pct_c = (
+                fmt_pct(r["pct_coincide"])
+                if r.get("pct_coincide") is not None and pd.notna(r["pct_coincide"])
+                else "—"
+            )
+            rows.append({
+                "Cola":               str(r["cola"]),
+                "Mensajes":           fmt_int(r["mensajes"]),
+                "% odio":             fmt_pct(r["pct_odio"]),
+                "Anotadores":         fmt_int(r["anotadores"]),
+                "Última anotación":   ult_f,
+                "% coincide IA":      pct_c,
+            })
+        st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+
+    if n_art510 > 0:
+        st.caption(
+            f"Validaciones Art. 510: {fmt_int(n_art510)}, "
+            "no incluidas en el total (evalúan aplicabilidad del artículo, "
+            "no discurso de odio)."
+        )
+    st.divider()
+
+    # --- Bloque T2.4 ---
+    if t24_stats is not None:
+        with tarjeta():
+            encabezado_grafico("Muestra T2.4 — Detalle de anotación interseccional")
+            total_muestra    = t24_stats.get("total_muestra", 0)
+            mens_anotados    = t24_stats.get("mensajes_anotados", 0)
+            total_ann        = t24_stats.get("total_anotaciones", 0)
+            total_doble      = t24_stats.get("total_doble", 0)
+            dobles_completas = t24_stats.get("dobles_completas", 0)
+            sumado           = t24_stats.get("sumado_a_gold", 0)
+            kpi_tarjetas([
+                ("Anotaciones realizadas", fmt_int(total_ann),
+                 "filas en anotacion_t24"),
+                ("Mensajes anotados",
+                 f"{fmt_int(mens_anotados)} / {fmt_int(total_muestra)}",
+                 fmt_pct(mens_anotados / total_muestra * 100) if total_muestra else "—"),
+                ("Dobles completadas",
+                 f"{fmt_int(dobles_completas)} / {fmt_int(total_doble)}",
+                 "mensajes con doble anotación"),
+                ("Sumadas al Gold", fmt_int(sumado),
+                 "anotaciones en gold_dataset"),
+            ], destacar_primero=False)
+            if total_muestra > 0:
+                avance = min(mens_anotados / total_muestra, 1.0)
+                st.progress(avance, text=f"Avance muestra: {fmt_pct(avance * 100)}")
+        st.divider()
+    elif period == "all":
+        st.info("La tabla de anotaciones T2.4 no está disponible en la base de datos.")
+
+    # --- Detalle por anotador ---
+    encabezado_grafico("Detalle por anotador")
+    if not por_anotador.empty:
+        df_ann = por_anotador.rename(columns={"annotator_id": "Anotador"})
+        st.dataframe(tabla_publica(df_ann), use_container_width=True, hide_index=True)
+    else:
+        st.info("No hay anotaciones registradas en el periodo seleccionado.")
+    st.divider()
+
+    # --- Evolución semanal ---
+    encabezado_grafico(
+        "Evolución semanal de anotaciones",
+        "Últimas 12 semanas · cada barra es una semana natural (lunes–domingo)",
+    )
+    if evolucion.empty or evolucion["n"].sum() == 0:
+        st.info("No hay datos suficientes para la evolución semanal.")
+    else:
+        fig = go.Figure()
+        for cola_nombre in _COLA_ORDER:
+            df_c = evolucion[evolucion["cola"] == cola_nombre]
+            if df_c.empty or df_c["n"].sum() == 0:
+                continue
+            etiquetas = [
+                pd.to_datetime(s).strftime("sem. %d/%m")
+                for s in df_c["semana"]
+            ]
+            fig.add_trace(go.Bar(
+                x=etiquetas,
+                y=df_c["n"],
+                name=cola_nombre,
+                marker_color=_COLA_COLORS.get(cola_nombre, "#C9D1DB"),
+            ))
+        fig.update_layout(
+            barmode="stack",
+            height=320,
+            xaxis_title=None,
+            yaxis_title="Anotaciones",
+            legend_title_text=None,
+        )
+        st.plotly_chart(fig, use_container_width=True)
+        nota_fuente(
+            "T2.4: todas las anotaciones de processed.anotacion_t24 (incluye segundas de "
+            "dobles anotaciones) · Resto: una fila por mensaje en "
+            "processed.validaciones_manuales, agrupadas por fecha de anotación."
+        )
+    st.divider()
+    nota_fuente(
+        "Total = mensajes distintos del Gold dataset (un mensaje, una fila, aunque tenga "
+        "doble anotación). Art. 510 evalúa aplicabilidad del artículo penal y no forma "
+        "parte del Gold. T2.4 no tiene «coincide IA» porque la anotación es directa "
+        "(sin etiqueta LLM previa)."
+    )
 
 
 def _ann_yt_sql_filters(
@@ -1294,9 +1594,6 @@ def _fragment_anotacion_youtube(
 ) -> None:
     """KPIs + mensaje + formulario: rerun acotado al fragment tras Guardar/Saltar."""
     _kpi_period = st.session_state.get("supervision_period", "day")
-    if st.session_state.get("user_role") in ("admin", "editor"):
-        _ann_render_supervision_from_state(_kpi_period)
-        st.divider()
     _ann_render_kpis_yt(annotator, _kpi_period)
     st.divider()
 
@@ -1500,6 +1797,7 @@ def _fragment_anotacion_youtube(
             annotator_id=annotator,
         )
         if ok:
+            load_resumen_anotacion.clear()
             st.session_state.get("ann_skipped", set()).discard(msg_uuid)
             _ann_queue_drop("_ann_yt_queue_cache", msg_uuid)
             _ann_kpi_bump_yt(annotator)
@@ -1556,9 +1854,6 @@ def _render_anotacion_youtube(annotator: str):
 def _fragment_validacion_art510(annotator: str) -> None:
     """KPIs + mensaje + formulario Art. 510 (rerun acotado al fragment)."""
     _kpi_period = st.session_state.get("supervision_period", "day")
-    if st.session_state.get("user_role") in ("admin", "editor"):
-        _ann_render_supervision_from_state(_kpi_period)
-        st.divider()
     _ann_render_kpis_v510(annotator, _kpi_period)
     st.divider()
 
@@ -1763,6 +2058,7 @@ def _fragment_validacion_art510(annotator: str) -> None:
             annotator_id=annotator,
         )
         if ok:
+            load_resumen_anotacion.clear()
             st.session_state.get("v510_skipped", set()).discard(msg_key)
             _ann_queue_drop("_v510_queue_cache", msg_key, id_col="_v510_id")
             _ann_kpi_bump_v510(annotator)
@@ -2210,9 +2506,6 @@ def _fragment_validacion_llm_youtube(
 ) -> None:
     """KPIs + cola + formulario de validación LLM YouTube."""
     _kpi_period = st.session_state.get("supervision_period", "day")
-    if st.session_state.get("user_role") in ("admin", "editor"):
-        _ann_render_supervision_from_state(_kpi_period)
-        st.divider()
     kpis = _ann_render_kpis_vllm_yt(annotator, clasif_filter, _kpi_period, clasif_sel)
     st.divider()
 
@@ -2429,6 +2722,7 @@ def _fragment_validacion_llm_youtube(
             annotator_id=annotator,
         )
         if ok:
+            load_resumen_anotacion.clear()
             _load_vllm_yt_corrections.clear()
             st.session_state.get("vllm_yt_skipped", set()).discard(msg_uuid)
             _ann_queue_drop("_vllm_yt_queue_cache", msg_uuid)
@@ -2527,9 +2821,6 @@ def _fragment_validacion_llm_x(
 ) -> None:
     """KPIs + cola + formulario de validación LLM X."""
     _kpi_period = st.session_state.get("supervision_period", "day")
-    if st.session_state.get("user_role") in ("admin", "editor"):
-        _ann_render_supervision_from_state(_kpi_period)
-        st.divider()
     kpis = _ann_render_kpis_vllm_x(
         annotator,
         clasif_filter,
@@ -2747,6 +3038,7 @@ def _fragment_validacion_llm_x(
             annotator_id=annotator,
         )
         if ok:
+            load_resumen_anotacion.clear()
             _load_vllm_x_corrections.clear()
             st.session_state.get("vllm_x_skipped", set()).discard(msg_uuid)
             _ann_queue_drop("_vllm_x_queue_cache", msg_uuid)
@@ -2765,11 +3057,6 @@ def _fragment_validacion_llm_x(
 
 
 
-def _render_supervision_panel(period: str) -> None:
-    """Compat: delega al render desde session_state (uso legacy)."""
-    _ann_render_supervision_from_state(period)
-
-
 def render_anotacion():
     """Sección de anotación humana: YouTube, Art. 510 y validación LLM (YT + X)."""
     if not _require_role("admin", "editor", section="Anotación y validación"):
@@ -2778,33 +3065,6 @@ def render_anotacion():
         "Anotación y validación",
         "Anotación en YouTube, validación Art. 510 (X + YouTube) y control de calidad del etiquetado LLM.",
     )
-
-    user_role = st.session_state.get("user_role")
-    if user_role in ("admin", "editor"):
-        st.subheader("Supervisión de anotaciones")
-        period = st.radio(
-            "Periodo",
-            options=["day", "week", "month"],
-            format_func=lambda x: {
-                "day": "Último día",
-                "week": "Última semana",
-                "month": "Último mes",
-            }[x],
-            horizontal=True,
-            key="supervision_period",
-        )
-        # Al cambiar el periodo, invalidar KPIs en memoria para recargar desde la base.
-        _prev_period = st.session_state.get("_kpi_supervision_period_applied")
-        if _prev_period != period:
-            _ann_kpi_invalidate(
-                _KPI_SUPERVISION, _KPI_ANN_YT, _KPI_V510, _KPI_VLLM_YT, _KPI_VLLM_X,
-            )
-            st.session_state["_kpi_supervision_period_applied"] = period
-        st.caption(
-            "Las tarjetas de supervisión y de cada pestaña se actualizan al Guardar. "
-            "Cambiá el periodo para refrescar los totales desde la base."
-        )
-        st.divider()
 
     # --- Identificación del anotador (derivada del usuario autenticado) ---
     # El annotator_id se fija a partir de la sesión autenticada para garantizar
@@ -2831,13 +3091,17 @@ def render_anotacion():
         return
 
     # --- Tabs ---
-    tab_t24, tab_yt, tab_510, tab_vllm_yt, tab_vllm_x = st.tabs([
+    tab_resumen, tab_t24, tab_yt, tab_510, tab_vllm_yt, tab_vllm_x = st.tabs([
+        "Resumen",
         "Muestra T2.4 (interseccional)",
         "Anotación odio YouTube",
         "Validación Art. 510 (X + YouTube)",
         "Validación etiquetado LLM (YT)",
         "Validación Etiquetado LLM X",
     ])
+
+    with tab_resumen:
+        _render_resumen_anotacion(annotator.strip())
 
     with tab_t24:
         render_anotacion_t24(
