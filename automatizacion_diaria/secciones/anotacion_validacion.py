@@ -33,6 +33,7 @@ from components.anonimizacion import enmascarar_texto_ui, tabla_publica
 from components.medios import medio_publico
 from components.theme import marcar_scroll_mensaje, subheader_mensaje
 from anotacion_t24 import render_anotacion_t24
+from anotacion_test_x import render_anotacion_test_x
 from components.validacion_shared import (
     _render_vllm_label_error_analysis,
     _render_vllm_yt_error_analysis,
@@ -3091,9 +3092,10 @@ def render_anotacion():
         return
 
     # --- Tabs ---
-    tab_resumen, tab_t24, tab_yt, tab_510, tab_vllm_yt, tab_vllm_x = st.tabs([
+    tab_resumen, tab_t24, tab_testx, tab_yt, tab_510, tab_vllm_yt, tab_vllm_x = st.tabs([
         "Resumen",
         "Muestra T2.4 (interseccional)",
+        "Test modelo X",
         "Anotación odio YouTube",
         "Validación Art. 510 (X + YouTube)",
         "Validación etiquetado LLM (YT)",
@@ -3105,6 +3107,13 @@ def render_anotacion():
 
     with tab_t24:
         render_anotacion_t24(
+            annotator.strip(),
+            _pooled_conn,
+            es_admin=(st.session_state.get("user_role") == "admin"),
+        )
+
+    with tab_testx:
+        render_anotacion_test_x(
             annotator.strip(),
             _pooled_conn,
             es_admin=(st.session_state.get("user_role") == "admin"),
