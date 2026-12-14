@@ -835,6 +835,12 @@ footer, [data-testid="stFooter"] {
    Va al final para prevalecer también sobre la regla de ≤480px. */
 @media (max-width: 768px) {
     .block-container { padding-top: 3.75rem !important; }
+    /* La columna del menú de descargas se ajusta al ancho del botón; si no cabe, pasa a la línea siguiente */
+    [data-testid="stColumn"]:has([data-testid="stPopover"]) {
+        flex: 0 0 auto !important;
+        width: auto !important;
+        min-width: max-content !important;
+    }
 }
 /* Menú «Descargar»: que el texto no se comprima en columnas estrechas */
 [data-testid="stPopover"] button {
