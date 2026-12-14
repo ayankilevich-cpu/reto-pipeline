@@ -80,7 +80,7 @@ def _semaphore_html(rojo) -> str:
     elif rojo is False:
         cls = ("reto-light red", "reto-light amber", "reto-light green lit")
     else:
-        cls = ("reto-light red", "reto-light amber lit", "reto-light green")
+        cls = ("reto-light red", "reto-light amber", "reto-light green")
     lights = "".join(f'<div class="{c}"></div>' for c in cls)
     return f'<div class="reto-semaphore" aria-hidden="true">{lights}</div>'
 

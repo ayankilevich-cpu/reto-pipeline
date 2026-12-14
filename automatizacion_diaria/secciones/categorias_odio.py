@@ -242,7 +242,7 @@ def _render_resultado_clasificacion(medios):
         "font-size:14.5px;color:#14202E'>"
         f"<span style='width:11px;height:11px;border-radius:3px;background:{_COLORES_CLASIF[e]};display:inline-block'></span>"
         f"<span>{e}</span><span style='font-weight:700;text-align:right;padding-right:16px'>{fmt_pct(pcts[e])}</span>"
-        f"<span style='font-size:13px;color:#7A8699'>{fmt_int(vals[e])} mensajes</span></div>"
+        f"<span style='font-size:13px;color:#5B6675'>{fmt_int(vals[e])} mensajes</span></div>"
         for e in orden
     )
     nota = (

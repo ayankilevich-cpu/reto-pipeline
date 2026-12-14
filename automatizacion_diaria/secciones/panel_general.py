@@ -442,7 +442,7 @@ def _render_odio_por_plataforma(df_emb: pd.DataFrame):
             _yt = load_youtube_recorrido()
             _pct_an = fmt_pct(_yt["analizados"] / _yt["total"] * 100) if _yt["total"] else "—"
             st.markdown(
-                "<p style='font-size:13px;color:#7A8699;margin:8px 0 2px;max-width:80ch'>"
+                "<p style='font-size:13px;color:#5B6675;margin:8px 0 2px;max-width:80ch'>"
                 f"En YouTube la IA no clasifica odio desde el {fecha_fin_clasificacion_yt(_yt)}, y su filtro "
                 f"de relevancia ha analizado el {_pct_an} de los comentarios. Su porcentaje suma el odio "
                 "confirmado por personas y la clasificación anterior a esa fecha, por lo que no es "
@@ -925,7 +925,7 @@ def _render_gold_dataset_card() -> None:
             ("Corrección de intensidad", fmt_pct(g["pct_corrigio_intensidad"]), ""),
         ], destacar_primero=False)
         st.markdown(
-            "<p style='font-size:13px;color:#7A8699;margin:8px 0 0'>"
+            "<p style='font-size:13px;color:#5B6675;margin:8px 0 0'>"
             f"Corrección de intensidad sobre {fmt_int(g['total_con_intensidad'])} mensajes con intensidad registrada.</p>",
             unsafe_allow_html=True,
         )
@@ -959,7 +959,7 @@ def _render_gold_dataset_card() -> None:
         _max = max(int(piv.values.max()), 1)
         _th = "text-align:right;padding:8px 14px;font-size:13px;color:#5B6675;font-weight:600"
         cabecera = (
-            "<tr><th style='text-align:left;padding:8px 14px;font-size:12px;color:#7A8699;font-weight:500'>"
+            "<tr><th style='text-align:left;padding:8px 14px;font-size:12px;color:#5B6675;font-weight:500'>"
             "IA ↓ · Humano →</th>"
             + "".join(f"<th style='{_th}'>{c}</th>" for c in orden)
             + f"<th style='{_th}'>Total</th></tr>"
@@ -988,7 +988,7 @@ def _render_gold_dataset_card() -> None:
             unsafe_allow_html=True,
         )
         st.markdown(
-            "<p style='font-size:13px;color:#7A8699;margin:10px 0 4px;max-width:90ch'>"
+            "<p style='font-size:13px;color:#5B6675;margin:10px 0 4px;max-width:90ch'>"
             "Azul: coincidencias (diagonal); rojo: discrepancias. Precisión: de lo que la IA marcó como odio, "
             "cuánto confirmó la revisión humana. Recall: del odio confirmado por personas, cuánto había "
             "detectado la IA. Incluye todo el Gold, no solo los mensajes revisados tras la IA.</p>",
@@ -1141,7 +1141,7 @@ def render_panel_general():
                     "display:inline-block'></span>"
                     f"<span>{_INT_LABEL[k]}</span>"
                     f"<span style='font-weight:700;text-align:right;padding-right:16px'>{fmt_pct(p)}</span>"
-                    f"<span style='font-size:13px;color:#7A8699'>{fmt_int(c)} mensajes</span></div>"
+                    f"<span style='font-size:13px;color:#5B6675'>{fmt_int(c)} mensajes</span></div>"
                     for k, p, c in zip(int_data["Intensidad"], int_data["Porcentaje"], int_data["Cantidad"])
                 )
                 _media_txt = f"{_media_int:.2f}".replace(".", ",")

@@ -8,7 +8,7 @@ import streamlit as st
 
 INK = "#14202E"
 MUTED = "#5B6675"
-SUBTLE = "#7A8699"
+SUBTLE = "#5B6675"
 NEUTRAL = "#C9D1DB"       # barras sin destacar
 ACCENT = "#C0392B"        # rojo ReTo: solo para lo que importa
 NAVY = "#1F4E79"          # referencias (medias, umbrales)

@@ -37,11 +37,12 @@ def _reto_logos_directory() -> Optional[Path]:
 # ============================================================
 _GLOBAL_CSS = """
 <style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
 /* Forzar modo claro — evita que el dark mode del SO sobreescriba la UI */
 html {
     color-scheme: only light !important;
 }
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
 html, body, [class*="css"], .stMarkdown, .stButton>button,
 .stTextInput input, .stSelectbox, .stMultiSelect, [data-baseweb="tab"] {
@@ -342,7 +343,7 @@ section[data-testid="stSidebar"] [data-testid="stRadio"] input[type="radio"] {
 .reto-day-strip{display:grid;grid-template-columns:repeat(30,minmax(0,1fr));gap:3px;margin:0 2px 4px;}
 .reto-day-col{min-width:0;display:flex;flex-direction:column;align-items:center;}
 .reto-day{width:100%;height:30px;border-radius:4px;}
-.reto-day-date{margin-top:5px;line-height:1.1;font-size:11px;color:#7A8699;white-space:nowrap;}
+.reto-day-date{margin-top:5px;line-height:1.1;font-size:11px;color:#5B6675;white-space:nowrap;}
 .reto-day-col:first-child .reto-day-date{align-self:flex-start;}
 .reto-day-col:last-child .reto-day-date{align-self:flex-end;}
 .reto-day.ok,.reto-strip-legend-dot.ok{background:#A8D5B8;}
@@ -368,13 +369,13 @@ section[data-testid="stSidebar"] [data-testid="stRadio"] input[type="radio"] {
 .reto-comparacion-cambio{white-space:nowrap;font-size:12px;font-weight:600;}
 .reto-comparacion-cambio.sube{color:#A32D2D;}
 .reto-comparacion-cambio.baja{color:#2F855A;}
-.reto-comparacion-cambio.igual{color:#7A8699;}
+.reto-comparacion-cambio.igual{color:#5B6675;}
 .reto-comparacion-barras{display:grid;gap:3px;margin:5px 0;}
 .reto-comparacion-barras>div{height:8px;border-radius:0 3px 3px 0;}
 .reto-barra-alerta{background:#1F4E79;}
 .reto-barra-habitual{background:#D5DEE8;}
-.reto-comparacion-pie{font-size:12px;color:#7A8699;}
-p.reto-desglose-nota{font-size:12.5px;color:#7A8699;margin:4px 0 0;}
+.reto-comparacion-pie{font-size:12px;color:#5B6675;}
+p.reto-desglose-nota{font-size:12.5px;color:#5B6675;margin:4px 0 0;}
 
 /* --- Panel general: tarjetas KPI visuales --- */
 .pg-kpi-card {
@@ -829,6 +830,17 @@ footer, [data-testid="stFooter"] {
 
 /* Plotly: fondo blanco aunque Streamlit sobreescriba secondaryBackgroundColor */
 .js-plotly-plot .plotly .bg { fill: #FFFFFF !important; }
+
+/* La barra superior de Streamlit (~60px) pisaba el título en ≤768px.
+   Va al final para prevalecer también sobre la regla de ≤480px. */
+@media (max-width: 768px) {
+    .block-container { padding-top: 3.75rem !important; }
+}
+/* Menú «Descargar»: que el texto no se comprima en columnas estrechas */
+[data-testid="stPopover"] button {
+    min-width: max-content;
+
+}
 </style>
 """
 
@@ -933,7 +945,7 @@ def render_footer():
                 Proyecto <strong>cofinanciado por la Unión Europea</strong>
                 (Programa <strong>CERV</strong> — derechos, igualdad y ciudadanía).
             </p>
-            <p style="margin:0;font-size:0.85rem;color:#718096;">
+            <p style="margin:0;font-size:0.85rem;color:#5B6675;">
                 Consorcio: CIFAL Málaga, Fundación CIEDES, Movimiento Contra la Intolerancia,
                 Colegio Profesional de Periodistas de Andalucía, Comité Olímpico Español,
                 Asociación La Guajira; con colaboración de Universidad de Almería, Almería Acoge y Yo Soy El Otro.
