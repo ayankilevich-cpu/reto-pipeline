@@ -16,6 +16,7 @@ on:
       - 'automatizacion_diaria/secciones/**'
       - 'automatizacion_diaria/components/**'
       - 'automatizacion_diaria/anotacion_t24.py'
+      - 'automatizacion_diaria/anotacion_test_x.py'
       - 'automatizacion_diaria/contexto_resumen_limpieza.py'
       - 'automatizacion_diaria/criterio_etiquetado.py'
       - 'automatizacion_diaria/semaforo_diario.py'
@@ -100,7 +101,7 @@ jobs:
               ["components." + p.stem for p in sorted(Path("components").glob("*.py"))]
               + ["secciones." + p.stem for p in sorted(Path("secciones").glob("*.py"))]
               + ["i18n", "db_utils", "semaforo_diario", "criterio_etiquetado",
-                 "anotacion_t24", "contexto_resumen_limpieza", "terminos_exclusion_oficial"]
+                 "anotacion_t24", "anotacion_test_x", "contexto_resumen_limpieza", "terminos_exclusion_oficial"]
           )
           fallos = []
           for m in modulos:

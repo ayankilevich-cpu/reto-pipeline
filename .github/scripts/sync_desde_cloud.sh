@@ -59,7 +59,7 @@ if ! git diff --quiet -- automatizacion_diaria/dashboard.py automatizacion_diari
 fi
 echo "Rama actual: $(git branch --show-current)"
 
-ARCHIVOS=(dashboard.py anotacion_t24.py contexto_resumen_limpieza.py criterio_etiquetado.py
+ARCHIVOS=(dashboard.py anotacion_t24.py anotacion_test_x.py contexto_resumen_limpieza.py criterio_etiquetado.py
           semaforo_diario.py db_utils.py medios_validos.json terminos_exclusion_oficial.py
           terminos_excluidos_visualizacion.json)
 if [[ $SOLO_COMMIT -eq 0 ]]; then
